@@ -84,32 +84,59 @@ export function ReviewColumns({ aside, children }: { aside: ReactNode; children:
     "size-7 rounded-md border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900",
   )
 
+  const content = (
+    <SidebarNavigateContext.Provider value={() => overlay && setNarrowOpen(false)}>{aside}</SidebarNavigateContext.Provider>
+  )
+
+  // The sidebar stays mounted while closed so it can slide out rather than vanish.
   return (
     <div className="flex gap-6">
-      {/* Wide: in flow whenever the sidebar isn't, so opening it doesn't move the diff. Narrow: floating, so the diff
-          gets the whole width. */}
-      {!open &&
-        (wide ? (
-          <div className="sticky top-4 h-fit shrink-0">{inlineToggle}</div>
-        ) : (
-          toggle(
-            "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-20 size-11 rounded-full border-neutral-300 bg-white shadow-lg dark:border-neutral-700 dark:bg-neutral-950",
-          )
-        ))}
-      {overlay && <div aria-hidden className="fixed inset-0 z-30 bg-black/40" />}
-      {open && (
-        <aside
-          ref={ref}
+      {wide ? (
+        // In flow: the column's width animates and the toggle rides its right edge. The contents keep their width and
+        // slide under that edge, so they don't rewrap mid-animation.
+        <div
           className={cn(
-            "flex w-72 shrink-0 flex-col gap-4 overflow-y-auto",
-            overlay
-              ? "fixed inset-y-0 left-0 z-30 max-w-[85vw] overscroll-contain border-r border-neutral-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lg dark:border-neutral-800 dark:bg-neutral-950"
-              : "sticky top-4 h-fit max-h-[calc(100vh-2rem)]",
+            "sticky top-4 flex h-fit max-h-[calc(100vh-2rem)] shrink-0 flex-col gap-4 overflow-hidden transition-[width] duration-200 ease-in-out motion-reduce:transition-none",
+            open ? "w-72" : "w-7",
           )}
         >
           <div className="flex justify-end">{inlineToggle}</div>
-          <SidebarNavigateContext.Provider value={() => overlay && setNarrowOpen(false)}>{aside}</SidebarNavigateContext.Provider>
-        </aside>
+          <aside
+            inert={!open}
+            className={cn(
+              "flex min-h-0 w-72 flex-col gap-4 self-end overflow-y-auto transition-opacity duration-200 ease-in-out motion-reduce:transition-none",
+              open ? "opacity-100" : "opacity-0",
+            )}
+          >
+            {content}
+          </aside>
+        </div>
+      ) : (
+        // Floating over the diff, so the diff gets the whole width.
+        <>
+          {!open &&
+            toggle(
+              "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-20 size-11 rounded-full border-neutral-300 bg-white shadow-lg dark:border-neutral-700 dark:bg-neutral-950",
+            )}
+          <div
+            aria-hidden
+            className={cn(
+              "fixed inset-0 z-30 bg-black/40 transition-opacity duration-200 ease-in-out motion-reduce:transition-none",
+              open ? "opacity-100" : "pointer-events-none opacity-0",
+            )}
+          />
+          <aside
+            ref={ref}
+            inert={!open}
+            className={cn(
+              "fixed inset-y-0 left-0 z-30 flex w-72 max-w-[85vw] flex-col gap-4 overflow-y-auto overscroll-contain border-r border-neutral-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lg transition-[translate,visibility] duration-200 ease-in-out motion-reduce:transition-none dark:border-neutral-800 dark:bg-neutral-950",
+              open ? "translate-x-0" : "invisible -translate-x-full",
+            )}
+          >
+            <div className="flex justify-end">{inlineToggle}</div>
+            {content}
+          </aside>
+        </>
       )}
       <div className="min-w-0 flex-1">{children}</div>
     </div>
