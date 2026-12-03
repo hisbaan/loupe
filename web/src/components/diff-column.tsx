@@ -1,7 +1,7 @@
 import type { DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs"
 import type { ReactNode } from "react"
 import { FileDiffCard } from "@/components/file-diff-card"
-import { KIND_LABELS, sliceHunks, type CollapsedGroup, type FileSlice } from "@/lib/patch"
+import { sliceHunks, type CollapsedGroup, type FileSlice } from "@/lib/patch"
 import type { AnalyzedFile, HunkAnalysis } from "@/lib/types"
 
 /** Cards shown together, optionally under a heading. */
@@ -9,7 +9,7 @@ export type DiffGroup = { key: string; id?: string; header?: ReactNode; slices: 
 
 export type DiffColumnProps<T> = {
   groups: DiffGroup[]
-  /** What the pre-pass collapsed, shown folded at the bottom. */
+  /** Minor changes, shown folded at the bottom. */
   collapsed: CollapsedGroup[]
   /** Every annotation on the file; each goes to the card showing its line. */
   annotationsFor: (file: AnalyzedFile) => DiffLineAnnotation<T>[]
@@ -18,7 +18,7 @@ export type DiffColumnProps<T> = {
   githubUrl: (file: AnalyzedFile) => string
 }
 
-/** The diff as cards: the groups in order, then the collapsed changes. */
+/** The diff as cards: the groups in order, then the minor changes. */
 export function DiffColumn<T>({
   groups,
   collapsed,
@@ -27,13 +27,15 @@ export function DiffColumn<T>({
   onAddComment,
   githubUrl,
 }: DiffColumnProps<T>) {
-  const card = (slice: FileSlice, folded: boolean) => {
+  const card = (slice: FileSlice, folded: boolean, notes?: Map<string, string>) => {
     const { file } = slice
+    const summary = notes && sliceHunks(slice).flatMap((h) => notes.get(h.id) ?? [])
     return (
       <FileDiffCard
         key={sliceKey(slice)}
         slice={slice}
         collapsed={folded}
+        summary={summary?.length ? summary.join("; ") : undefined}
         annotations={annotationsFor(file).filter((a) => onCard(slice, a))}
         renderAnnotation={renderAnnotation}
         onAddComment={onAddComment && ((range) => onAddComment(file, range))}
@@ -53,17 +55,15 @@ export function DiffColumn<T>({
       {collapsed.length > 0 && (
         <div className="flex flex-col gap-4">
           <div>
-            <h2 className="text-lg font-semibold">Collapsed by the pre-pass</h2>
-            <p className="text-sm text-neutral-500">
-              Mechanical changes that rarely need a careful read. Open any of them to check.
-            </p>
+            <h2 className="text-lg font-semibold">Minor changes</h2>
+            <p className="text-sm text-neutral-500">Imports, wiring, generated files and other small edits.</p>
           </div>
           {collapsed.map((group) => (
-            <div key={group.kind} className="flex flex-col gap-2">
+            <div key={group.key} className="flex flex-col gap-2">
               <h3 className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
-                {KIND_LABELS[group.kind]} · {group.slices.length} {group.slices.length === 1 ? "file" : "files"}
+                {group.label} · {group.slices.length} {group.slices.length === 1 ? "file" : "files"}
               </h3>
-              {group.slices.map((slice) => card(slice, true))}
+              {group.slices.map((slice) => card(slice, true, group.notes))}
             </div>
           ))}
         </div>

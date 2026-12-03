@@ -235,12 +235,21 @@ export type Finding = {
   suggestion: string | null
 }
 
+/** A hunk the guide says needs no more than a glance, shown folded. */
+export type MinorHunk = {
+  hunk_id: string
+  /** What it does, in a few words. */
+  note: string
+}
+
 export type Guide = {
   schema_version: number
   /** Markdown overview. */
   summary: string
   /** Most important first. */
   sections: Section[]
+  /** Hunks placed here instead of in a section. */
+  minor: MinorHunk[]
   findings: Finding[]
   hunk_notes: Record<string, string>
   questions: string[]

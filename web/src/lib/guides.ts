@@ -35,9 +35,9 @@ export function updatableGuide(guides: GuideRecord[]): GuideRecord | null {
   return guides.find((r) => !r.current && (r.trust === "mine" || (r.trust === "trusted" && r.source === "loupe"))) ?? null
 }
 
-/** How many of the pull request's reviewable hunks an earlier guide still places in a section. */
+/** How many of the pull request's reviewable hunks an earlier guide still places. */
 export function coverage(record: GuideRecord, files: AnalyzedFile[]) {
-  const placed = new Set(record.guide.sections.flatMap((s) => s.hunk_ids))
+  const placed = new Set([...record.guide.sections.flatMap((s) => s.hunk_ids), ...record.guide.minor.map((m) => m.hunk_id)])
   const ids = files.flatMap((f) => f.analysis.hunks.filter((h) => !h.collapsible).map((h) => h.id))
   const covered = ids.filter((id) => placed.has(id)).length
   return { covered, total: ids.length }

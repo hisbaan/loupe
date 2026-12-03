@@ -7,8 +7,10 @@ import { useDiffSettings } from "@/lib/settings"
 
 type FileDiffCardProps<T> = {
   slice: FileSlice
-  /** Starts folded to its header, for changes the pre-pass collapsed. */
+  /** Starts folded to its header, for minor changes. */
   collapsed?: boolean
+  /** What the change does, in a few words, shown in the header. */
+  summary?: string
   annotations?: DiffLineAnnotation<T>[]
   renderAnnotation?: (metadata: T) => ReactNode
   /** Shows a "+" in the gutter to comment on a line or dragged range. */
@@ -20,6 +22,7 @@ type FileDiffCardProps<T> = {
 export function FileDiffCard<T>({
   slice,
   collapsed = false,
+  summary,
   annotations,
   renderAnnotation,
   onAddComment,
@@ -34,7 +37,7 @@ export function FileDiffCard<T>({
   // A comment on a folded card would be invisible, so open it.
   const forced = collapsed && (annotations?.length ?? 0) > 0
   const folded = collapsed && !chosenExpanded && !forced
-  const kind = file.analysis.kind ?? (collapsed ? hunks[0]?.kind : null)
+  const kind = file.analysis.kind ?? (collapsed && !summary ? hunks[0]?.kind : null)
 
   return (
     // For scrollToHunk, and showing a thread from the conversation.
@@ -43,11 +46,12 @@ export function FileDiffCard<T>({
       data-hunks={hunks.map((h) => h.id).join(" ")}
       className="scroll-mt-4 overflow-hidden rounded-md border border-neutral-200 dark:border-neutral-800"
     >
-      {(collapsed || kind || notes.length > 0) && (
+      {(collapsed || kind || summary || notes.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 border-b border-neutral-200 bg-neutral-100 px-3 py-1.5 text-xs dark:border-neutral-800 dark:bg-neutral-900">
           {kind && (
             <span className="rounded bg-neutral-200 px-1.5 py-0.5 font-medium dark:bg-neutral-800">{KIND_LABELS[kind]}</span>
           )}
+          {summary && <span className="text-neutral-700 dark:text-neutral-300">{summary}</span>}
           {collapsed && !forced && (
             <button type="button" onClick={() => setExpanded((e) => !e)} className="text-blue-600 hover:underline dark:text-blue-400">
               {folded ? "Show" : "Hide"}

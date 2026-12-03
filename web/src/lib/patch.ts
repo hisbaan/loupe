@@ -71,7 +71,14 @@ export function sliceHunks({ file, hunkIds }: FileSlice): HunkAnalysis[] {
   return file.analysis.hunks.filter((h) => wanted.has(h.id))
 }
 
-export type CollapsedGroup = { kind: HunkKind; slices: FileSlice[] }
+/** Minor changes of one kind, shown folded. */
+export type CollapsedGroup = {
+  key: string
+  label: string
+  slices: FileSlice[]
+  /** A few words on what a hunk does, by hunk id. */
+  notes?: Map<string, string>
+}
 
 /**
  * Splits files into what to review and what the pre-pass collapsed, by kind.
@@ -99,7 +106,7 @@ export function splitCollapsed(files: AnalyzedFile[]): { review: FileSlice[]; co
       collapse(kind, { file, hunkIds: hidden.filter((h) => h.kind === kind).map((h) => h.id) })
     }
   }
-  const collapsed = [...byKind].map(([kind, slices]) => ({ kind, slices }))
+  const collapsed = [...byKind].map(([kind, slices]) => ({ key: kind, label: KIND_LABELS[kind], slices }))
   return { review, collapsed }
 }
 
