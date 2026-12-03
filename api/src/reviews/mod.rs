@@ -1,5 +1,7 @@
-//! Reviews: generation (streamed over SSE) and the shared cache.
+//! Reviews: generation (streamed over SSE), reviews submitted by the user's own
+//! coding agent (`agent`), and the shared cache.
 
+pub mod agent;
 mod job;
 mod output;
 mod prompt;
@@ -10,8 +12,9 @@ use std::{collections::HashSet, convert::Infallible};
 use axum::{
     Json, Router,
     extract::{Path, State},
+    http::StatusCode,
     response::sse::{Event, Sse},
-    routing::get,
+    routing::{get, put},
 };
 use futures_util::Stream;
 use loupe_protocol::review::{Review, SCHEMA_VERSION};
@@ -30,10 +33,15 @@ use crate::{
 };
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route(
-        "/repos/{owner}/{repo}/pulls/{number}/reviews",
-        get(list_reviews).post(create_review),
-    )
+    Router::new()
+        .route(
+            "/repos/{owner}/{repo}/pulls/{number}/reviews",
+            get(list_reviews).post(create_review),
+        )
+        .route(
+            "/repos/{owner}/{repo}/pulls/{number}/reviews/{id}/shared",
+            put(set_shared),
+        )
 }
 
 #[derive(Serialize)]
@@ -56,7 +64,30 @@ pub struct ReviewRecord {
     /// The pull request's author asked for this review of their own change.
     requested_by_author: bool,
     updated_from: Option<UpdatedFrom>,
+    source: ReviewSource,
+    /// Agent reviews start private to their submitter; Loupe's are always shared.
+    shared: bool,
     review: Review,
+}
+
+/// Who ran the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReviewSource {
+    /// Loupe, with its own prompt.
+    Loupe,
+    /// The submitter's own coding agent, through the MCP endpoint. Its prompt
+    /// and model are self-reported, so it's only as trustworthy as the submitter.
+    Agent,
+}
+
+impl ReviewSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Loupe => "loupe",
+            Self::Agent => "agent",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -89,6 +120,8 @@ struct ReviewRow {
     review_json: String,
     based_on_login: Option<String>,
     based_on_head_sha: Option<String>,
+    source: String,
+    shared: bool,
 }
 
 /// Who is looking at reviews of which pull request.
@@ -135,6 +168,11 @@ impl ReviewRow {
                 .based_on_login
                 .zip(self.based_on_head_sha)
                 .map(|(login, head_sha)| UpdatedFrom { login, head_sha }),
+            source: match self.source.as_str() {
+                "agent" => ReviewSource::Agent,
+                _ => ReviewSource::Loupe,
+            },
+            shared: self.shared,
             review: serde_json::from_str(&self.review_json).map_err(anyhow::Error::from)?,
         })
     }
@@ -145,9 +183,24 @@ macro_rules! select_review {
     () => {
         "SELECT r.id, r.model, r.prompt_version, r.base_sha, r.head_sha, r.created_at, r.effort, r.files_read,
             r.requested_by,
-            u.login, u.avatar_url, r.review_json, bu.login AS based_on_login, b.head_sha AS based_on_head_sha
+            u.login, u.avatar_url, r.review_json, bu.login AS based_on_login, b.head_sha AS based_on_head_sha,
+            r.source, r.shared
          FROM reviews r JOIN users u ON u.id = r.requested_by
          LEFT JOIN reviews b ON b.id = r.based_on LEFT JOIN users bu ON bu.id = b.requested_by "
+    };
+}
+
+/// Which reviews a viewer may see, given the viewer's id, the pull request
+/// author's login and the viewer's id again. Loupe's reviews are shared with
+/// everyone who can see the pull request. An agent review is the submitter's
+/// own JSON, so others see it only if the submitter shared it, the viewer
+/// trusts them, and they didn't write the pull request (an author vouching for
+/// their own change is exactly what a review must not be).
+macro_rules! visible_review {
+    () => {
+        "(r.source = 'loupe' OR r.requested_by = ?
+          OR (r.shared = 1 AND u.login <> ? COLLATE NOCASE
+              AND EXISTS (SELECT 1 FROM trusted_users t WHERE t.user_id = ? AND t.login = u.login)))"
     };
 }
 
@@ -173,14 +226,18 @@ async fn list_reviews(
 
     let rows: Vec<ReviewRow> = sqlx::query_as(concat!(
         select_review!(),
-        "WHERE r.repo_id = ? AND r.pr_number = ? AND r.prompt_version = ? AND r.schema_version = ?
-         ORDER BY (r.base_sha = ? AND r.head_sha = ?) DESC, r.created_at DESC
+        "WHERE r.repo_id = ? AND r.pr_number = ? AND r.prompt_version = ? AND r.schema_version = ? AND ",
+        visible_review!(),
+        " ORDER BY (r.base_sha = ? AND r.head_sha = ?) DESC, r.created_at DESC
          LIMIT ?"
     ))
     .bind(pr.pull.repo_id()?)
     .bind(number as i64)
     .bind(prompt::PROMPT_VERSION)
     .bind(SCHEMA_VERSION as i64)
+    .bind(user.id)
+    .bind(&pr.pull.user.login)
+    .bind(user.id)
     .bind(&pr.pull.base.sha)
     .bind(&pr.pull.head.sha)
     .bind(MAX_OUTDATED + 50)
@@ -337,38 +394,22 @@ impl Job {
         let review = output.value;
 
         self.reporter.status("Saving").await;
-        let review_json = serde_json::to_string(&review).map_err(|e| app_err(AppError::Internal(e.into())))?;
-        let id: i64 = sqlx::query_scalar(
-            "INSERT INTO reviews (repo_id, pr_number, base_sha, head_sha, model, prompt_version, schema_version,
-                                  requested_by, based_on, review_json, effort, files_read)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (repo_id, pr_number, base_sha, head_sha, model, prompt_version, schema_version, requested_by)
-             DO UPDATE SET based_on = excluded.based_on, review_json = excluded.review_json, effort = excluded.effort,
-                           files_read = excluded.files_read, created_at = unixepoch()
-             RETURNING id",
+        let id = save(
+            &self.state.db,
+            NewReview {
+                pr: &pr,
+                model: &self.model,
+                requested_by: self.user.id,
+                based_on: base.as_ref().map(|b| b.id),
+                review: &review,
+                effort: self.effort.as_str(),
+                files_read: &output.files_read,
+                source: ReviewSource::Loupe,
+            },
         )
-        .bind(repo_id)
-        .bind(self.number as i64)
-        .bind(&pr.pull.base.sha)
-        .bind(&pr.pull.head.sha)
-        .bind(&self.model)
-        .bind(prompt::PROMPT_VERSION)
-        .bind(SCHEMA_VERSION as i64)
-        .bind(self.user.id)
-        .bind(base.as_ref().map(|b| b.id))
-        .bind(&review_json)
-        .bind(self.effort.as_str())
-        .bind(serde_json::to_string(&output.files_read).unwrap_or_else(|_| "[]".into()))
-        .fetch_one(&self.state.db)
         .await
-        .map_err(|e| app_err(e.into()))?;
-
-        let row: ReviewRow = sqlx::query_as(concat!(select_review!(), "WHERE r.id = ?"))
-            .bind(id)
-            .fetch_one(&self.state.db)
-            .await
-            .map_err(|e| app_err(e.into()))?;
-        row.into_record(&viewer).map_err(app_err)
+        .map_err(app_err)?;
+        load(&self.state.db, id, &viewer).await.map_err(app_err)
     }
 
     /// The earlier review to update. Only your own or a trusted reviewer's
@@ -397,11 +438,105 @@ impl Job {
         if record.trust == Trust::Other {
             return Err("You can only update your own reviews or a trusted reviewer's.".into());
         }
+        // Its assessments would be carried into a review Loupe vouches for.
+        if record.source == ReviewSource::Agent && record.trust != Trust::Mine {
+            return Err("You can only update your own agent reviews.".into());
+        }
         if record.current {
             return Err("That review already covers the latest commits.".into());
         }
         Ok(record)
     }
+}
+
+/// A review to store, replacing the requester's earlier one under the same
+/// cache key.
+struct NewReview<'a> {
+    pr: &'a PullResponse,
+    model: &'a str,
+    requested_by: i64,
+    based_on: Option<i64>,
+    review: &'a Review,
+    effort: &'a str,
+    files_read: &'a [String],
+    source: ReviewSource,
+}
+
+async fn save(db: &sqlx::SqlitePool, new: NewReview<'_>) -> AppResult<i64> {
+    let review_json = serde_json::to_string(new.review).map_err(anyhow::Error::from)?;
+    // Agent reviews start private, including one that replaces a shared review.
+    let shared = new.source == ReviewSource::Loupe;
+    Ok(sqlx::query_scalar(
+        "INSERT INTO reviews (repo_id, pr_number, base_sha, head_sha, model, prompt_version, schema_version,
+                              requested_by, based_on, review_json, effort, files_read, source, shared)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repo_id, pr_number, base_sha, head_sha, model, prompt_version, schema_version, requested_by)
+         DO UPDATE SET based_on = excluded.based_on, review_json = excluded.review_json, effort = excluded.effort,
+                       files_read = excluded.files_read, source = excluded.source, shared = excluded.shared,
+                       created_at = unixepoch()
+         RETURNING id",
+    )
+    .bind(new.pr.pull.repo_id()?)
+    .bind(new.pr.pull.number as i64)
+    .bind(&new.pr.pull.base.sha)
+    .bind(&new.pr.pull.head.sha)
+    .bind(new.model)
+    .bind(prompt::PROMPT_VERSION)
+    .bind(SCHEMA_VERSION as i64)
+    .bind(new.requested_by)
+    .bind(new.based_on)
+    .bind(&review_json)
+    .bind(new.effort)
+    .bind(serde_json::to_string(new.files_read).map_err(anyhow::Error::from)?)
+    .bind(new.source.as_str())
+    .bind(shared)
+    .fetch_one(db)
+    .await?)
+}
+
+async fn load(db: &sqlx::SqlitePool, id: i64, viewer: &Viewer<'_>) -> AppResult<ReviewRecord> {
+    let row: ReviewRow = sqlx::query_as(concat!(select_review!(), "WHERE r.id = ?"))
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    row.into_record(viewer)
+}
+
+#[derive(Deserialize)]
+struct SetShared {
+    shared: bool,
+}
+
+/// Shares or unshares your own agent review. Shared, it's shown to people who
+/// trust you; never if you wrote the pull request.
+async fn set_shared(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((owner, repo, number, id)): Path<(String, String, u64, i64)>,
+    Json(body): Json<SetShared>,
+) -> AppResult<StatusCode> {
+    let token = github::user_token(&state, user.id).await?;
+    let pull = pulls::fetch_pull_only(&state, &token, &owner, &repo, number).await?;
+    if body.shared && pull.user.login.eq_ignore_ascii_case(&user.login) {
+        return Err(AppError::Conflict(
+            "You wrote this pull request, so your agent's review of it stays private.".into(),
+        ));
+    }
+    let updated = sqlx::query(
+        "UPDATE reviews SET shared = ?
+         WHERE id = ? AND repo_id = ? AND pr_number = ? AND requested_by = ? AND source = 'agent'",
+    )
+    .bind(body.shared)
+    .bind(id)
+    .bind(pull.repo_id()?)
+    .bind(number as i64)
+    .bind(user.id)
+    .execute(&state.db)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// What an earlier review said that still applies. Hunk ids hash the path and
@@ -437,6 +572,46 @@ fn carry(earlier: &Review, pr: &PullResponse) -> prompt::Carried {
 #[cfg(test)]
 mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
+
+    /// Agent reviews are only shown to others when shared, trusted, and not by
+    /// the pull request's author.
+    #[tokio::test]
+    async fn agent_reviews_need_sharing_trust_and_a_non_author() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO users (id, github_id, login) VALUES (1, 1, 'alice'), (2, 2, 'bob'), (3, 3, 'carol'), (4, 4, 'dave');
+             INSERT INTO trusted_users (user_id, login) VALUES (1, 'Bob'), (1, 'dave');
+             INSERT INTO reviews (repo_id, pr_number, base_sha, head_sha, model, prompt_version, schema_version,
+                                  requested_by, review_json, source, shared)
+             VALUES (1, 1, 'b', 'h', 'loupe-by-untrusted', 6, 1, 3, '{}', 'loupe', 1),
+                    (1, 1, 'b', 'h', 'mine-private', 6, 1, 1, '{}', 'agent', 0),
+                    (1, 1, 'b', 'h', 'trusted-shared', 6, 1, 2, '{}', 'agent', 1),
+                    (1, 1, 'b', 'h', 'trusted-private', 6, 1, 2, '{}', 'agent', 0),
+                    (1, 1, 'b', 'h', 'untrusted-shared', 6, 1, 3, '{}', 'agent', 1),
+                    (1, 1, 'b', 'h', 'author-shared', 6, 1, 4, '{}', 'agent', 1);",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let visible: Vec<String> = sqlx::query_scalar(concat!(
+            "SELECT r.model FROM reviews r JOIN users u ON u.id = r.requested_by WHERE ",
+            visible_review!(),
+            " ORDER BY r.model"
+        ))
+        .bind(1)
+        .bind("DAVE")
+        .bind(1)
+        .fetch_all(&db)
+        .await
+        .unwrap();
+        assert_eq!(visible, ["loupe-by-untrusted", "mine-private", "trusted-shared"]);
+    }
 
     /// 0005 rebuilds the reviews table; existing reviews must survive it.
     #[tokio::test]

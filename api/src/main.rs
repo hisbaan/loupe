@@ -5,6 +5,7 @@ mod discussion;
 mod error;
 mod github;
 mod inference;
+mod mcp;
 mod notes;
 mod prepass;
 mod pulls;
@@ -58,6 +59,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(pulls::routes())
         .merge(discussion::routes())
         .merge(reviews::routes())
+        .merge(mcp::routes())
         .merge(notes::routes())
         .merge(inference::routes())
         .merge(vault::routes())
