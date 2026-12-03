@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
-use crate::{config::Config, crypto::Cipher, pulls::PullListCache, guides::agent, setup::SetupState};
+use crate::{config::Config, crypto::Cipher, guides::agent, pulls::PullListCache, setup::SetupState};
 
 #[derive(Clone)]
 pub struct AppState {
