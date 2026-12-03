@@ -20,7 +20,8 @@ export function ReviewOffer({ record, files, onUse, onDismiss }: ReviewOfferProp
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-2">
           <span>
-            {who} generated a review {timeAgo(record.created_at)} with {record.model}
+            {who} {record.source === "agent" ? "had a coding agent write" : "generated"} a review{" "}
+            {timeAgo(record.created_at)} with {record.model}
             {record.current ? "." : ` for an earlier commit (${shortSha(record.head_sha)}).`}
           </span>
           <ProvenanceBadges record={record} />

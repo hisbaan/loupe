@@ -25,7 +25,7 @@ import {
 } from "@/lib/settings"
 import { cn, timeAgo } from "@/lib/utils"
 import { currentLogin, passphraseProblem, useVault, vault, type VaultContents } from "@/lib/vault/store"
-import type { TrustedReviewer, VaultKeyRecord } from "@/lib/types"
+import type { AgentToken, TrustedReviewer, VaultKeyRecord } from "@/lib/types"
 
 const REPO_URL = "https://github.com/hisbaan/loupe"
 
@@ -72,6 +72,7 @@ export function SettingsPage() {
         <DiffViewSection />
         {state.status !== "signed_out" && <GitHubSection />}
         {state.status !== "signed_out" && <TrustedSection />}
+        {state.status !== "signed_out" && <AgentSection />}
         <h2 className="mt-2 text-lg font-semibold">Inference credentials</h2>
         {state.status === "unlocked" ? (
           <>
@@ -394,6 +395,115 @@ function TrustedSection() {
       </form>
       {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
     </Section>
+  )
+}
+
+function AgentSection() {
+  const [tokens, setTokens] = useState<AgentToken[] | null>(null)
+  const [name, setName] = useState("")
+  const [created, setCreated] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
+  const endpoint = `${window.location.origin}/api/mcp`
+
+  useEffect(() => {
+    api.agentTokens().then((r) => setTokens(r.ok ? r.data.tokens : []))
+  }, [])
+
+  async function create(event: FormEvent) {
+    event.preventDefault()
+    await run(async () => {
+      const result = await api.createAgentToken(name.trim())
+      if (!result.ok) throw new Error(result.error)
+      setTokens((ts) => [result.data.record, ...(ts ?? [])])
+      setCreated(result.data.token)
+      setName("")
+    })
+  }
+
+  async function revoke(id: number) {
+    const result = await api.revokeAgentToken(id)
+    if (!result.ok) throw new Error(result.error)
+    setTokens((ts) => (ts ?? []).filter((t) => t.id !== id))
+  }
+
+  return (
+    <Section title="Coding agents">
+      <p className="mb-3 text-sm text-neutral-500">
+        Your own coding agent (Claude Code, Codex, Cursor…) can write reviews with its own model through Loupe's MCP
+        server, with no inference credentials here. Add the server with a token, then ask it to "review &lt;pull
+        request URL&gt; with Loupe". Its reviews are private to you until you share them, and then only people who
+        trust you see them.
+      </p>
+      {tokens && tokens.length > 0 && (
+        <ul className="mb-3 divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
+          {tokens.map((t) => (
+            <li key={t.id} className="flex items-center gap-3 py-2">
+              <span className="flex-1">{t.name}</span>
+              <span className="text-xs text-neutral-500">
+                {t.last_used_at ? `used ${timeAgo(t.last_used_at)}` : `created ${timeAgo(t.created_at)}, not used yet`}
+              </span>
+              <button type="button" disabled={busy} onClick={() => run(() => revoke(t.id))} className={linkButtonClass}>
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {created && <NewAgentToken token={created} endpoint={endpoint} onDone={() => setCreated(null)} />}
+      <form onSubmit={create} className="flex items-center gap-2 text-sm">
+        <input
+          placeholder="Token name, e.g. work laptop"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className={`${inputClass} min-w-0 flex-1`}
+        />
+        <button type="submit" disabled={busy || !name.trim()} className={buttonClass}>
+          Create token
+        </button>
+      </form>
+      {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+    </Section>
+  )
+}
+
+/** A token just created: the only time it's shown, with ways to add the server. */
+function NewAgentToken({ token, endpoint, onDone }: { token: string; endpoint: string; onDone: () => void }) {
+  const claudeCode = `claude mcp add --transport http loupe ${endpoint} --header "Authorization: Bearer ${token}"`
+  const json = JSON.stringify(
+    { mcpServers: { loupe: { type: "http", url: endpoint, headers: { Authorization: `Bearer ${token}` } } } },
+    null,
+    2,
+  )
+  return (
+    <div className="mb-3 flex flex-col gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/40">
+      <p>Copy it now: Loupe only keeps a hash, so this is the only time the token is shown.</p>
+      <CopyBlock label="Claude Code" text={claudeCode} />
+      <CopyBlock label="Other agents (MCP over HTTP)" text={json} />
+      <button type="button" onClick={onDone} className={`${linkButtonClass} self-start`}>
+        Done
+      </button>
+    </div>
+  )
+}
+
+function CopyBlock({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between text-xs text-neutral-500">
+        <span>{label}</span>
+        <button
+          type="button"
+          onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true))}
+          className={linkButtonClass}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="overflow-x-auto rounded bg-white p-2 text-xs whitespace-pre-wrap break-all dark:bg-neutral-950">
+        {text}
+      </pre>
+    </div>
   )
 }
 

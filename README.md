@@ -5,13 +5,14 @@ AI-guided GitHub pull request review. Loupe surfaces what matters in a pull requ
 - **Guided review**: a summary, a reading order, importance and concerns on every hunk, problems pinned to lines, and diagrams where the flow is hard to follow. The same review whether it's your pull request or someone else's.
 - **Review without leaving Loupe**: comment on lines, reply to and resolve threads, and approve or request changes. Stacked pull requests show the whole stack.
 - **Work with your coding agent**: every comment goes either to GitHub or into private notes for your agent (the choice sticks). Copy your notes, plus any unresolved GitHub threads, as markdown for the agent; after it pushes, see which notes' lines changed, then mark the draft ready for review.
-- **Bring your own model**: sign in with ChatGPT to use your plan, or use an OpenAI API key.
+- **Bring your own model**: sign in with ChatGPT to use your plan, use an OpenAI API key, or have your own coding agent (Claude Code, Codex, Cursor…) write the review through Loupe's MCP server.
 
 ## How your data is handled
 
 - **GitHub**: every request uses your own GitHub token, so you only ever see what you could see on github.com. Shared reviews are re-checked against your access before they're shown.
 - **Inference credentials** (ChatGPT sign-in, API keys) live in a vault encrypted in your browser with a passkey or passphrase. The server stores the ciphertext but can't decrypt it; your browser sends a short-lived token with each review and the server keeps it in memory only for that job.
 - **ChatGPT sign-in** happens on your own computer with `loupe-gateway`, which hands the tokens to your browser in a URL fragment (never sent to the server).
+- **Coding agents** connect with a token you create in Settings (only its hash is stored) that works on the MCP endpoint and nowhere else. Loupe hands the agent the same review prompt it uses itself and checks what comes back, but can't know which model ran or whether it followed the prompt, so agent reviews are labelled as such, start private, and once shared are only shown to people who trust you (never if you wrote the pull request).
 - **The model never runs anything.** It can only read the pull request's repository through read-only GitHub API calls pinned to the reviewed commits. Pull request content is treated as untrusted input throughout.
 
 ## Self-hosting
@@ -36,6 +37,16 @@ Install `loupe-gateway` on your own computer:
 - **nix**: `nix run github:hisbaan/loupe#gateway -- login --server https://your-domain`
 
 Then run `loupe-gateway login --server https://your-domain`, sign in with ChatGPT in the browser window that opens, and save the sign-in to your vault when Loupe asks.
+
+## Reviewing with your coding agent
+
+In **Settings → Coding agents**, create a token and add the server to your agent; for Claude Code:
+
+```sh
+claude mcp add --transport http loupe https://your-domain/api/mcp --header "Authorization: Bearer <token>"
+```
+
+Then ask the agent to "review https://github.com/owner/repo/pull/123 with Loupe". It reads Loupe's instructions and the diff, uses its own tools to read the repository, and submits the review, which appears on the pull request's page in Loupe.
 
 ## Development
 

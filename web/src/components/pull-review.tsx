@@ -2,6 +2,7 @@ import type { DiffLineAnnotation } from "@pierre/diffs"
 import { useEffect, useState } from "react"
 import { AgentNoteView } from "@/components/agent-note"
 import { AgentPanel } from "@/components/agent-panel"
+import { AgentReviewHint } from "@/components/agent-review-hint"
 import { CommentComposer, type GitHubTarget } from "@/components/comment-composer"
 import { FindingList, FindingNote } from "@/components/finding-note"
 import { GenerateControls, type GenerateAction } from "@/components/generate-controls"
@@ -76,11 +77,16 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
 
   useEffect(() => {
     let cancelled = false
-    api.reviews(owner, repo, number).then((r) => {
-      if (!cancelled && r.ok) setReviews(r.data.reviews)
-    })
+    const load = () =>
+      api.reviews(owner, repo, number).then((r) => {
+        if (!cancelled && r.ok) setReviews(r.data.reviews)
+      })
+    load()
+    // Coding agents submit reviews from elsewhere; pick them up on coming back.
+    window.addEventListener("focus", load)
     return () => {
       cancelled = true
+      window.removeEventListener("focus", load)
     }
   }, [owner, repo, number])
 
@@ -91,6 +97,13 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
     record || offerDismissed
       ? null
       : ([...reviews].sort((a, b) => Number(b.current) - Number(a.current) || trustRank(a) - trustRank(b))[0] ?? null)
+
+  async function setShared(id: number, shared: boolean) {
+    const result = await api.setReviewShared(owner, repo, number, id, shared)
+    if (!result.ok) return result.error
+    setReviews((rs) => rs.map((r) => (r.id === id ? { ...r, shared } : r)))
+    return null
+  }
 
   function addReview(added: ReviewRecord) {
     setReviews((rs) => [added, ...rs.filter((r) => r.id !== added.id)])
@@ -279,6 +292,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
       aside={
         <>
           {actions.length > 0 && <GenerateControls actions={actions} />}
+          {!hasMine && <AgentReviewHint pullUrl={pull.html_url} />}
           <AgentPanel owner={owner} repo={repo} pull={pull} files={files} state={notes} threads={loaded?.threads ?? []} />
           {record && <ReviewContents review={record.review} layout={layout} />}
           {record && <FindingList findings={findings} statusOf={(f) => findingStatus(notes, f)} empty="No findings." />}
@@ -296,7 +310,14 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
           onDismiss={() => setOfferDismissed(true)}
         />
       )}
-      {record && <ReviewSummary record={record} files={files} baseUrl={pull.html_url} />}
+      {record && (
+        <ReviewSummary
+          record={record}
+          files={files}
+          baseUrl={pull.html_url}
+          setShared={(shared) => setShared(record.id, shared)}
+        />
+      )}
       {!record && !offer && (
         <p className="mb-6 text-sm text-neutral-500">
           Comment on any line with the + beside it: on GitHub, or as a private note for your coding agent.

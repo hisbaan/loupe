@@ -276,7 +276,19 @@ export type ReviewRecord = {
   /** The pull request's author requested this review of their own change. */
   requested_by_author: boolean
   updated_from: { login: string; head_sha: string } | null
+  /** Who ran the model: Loupe, or the requester's own coding agent over MCP. */
+  source: "loupe" | "agent"
+  /** Agent reviews start private to their requester; Loupe's are always shared. */
+  shared: boolean
   review: Review
+}
+
+// Mirrors api/src/mcp/tokens.rs.
+export type AgentToken = {
+  id: number
+  name: string
+  created_at: number
+  last_used_at: number | null
 }
 
 // Mirrors api/src/trust.

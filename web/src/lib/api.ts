@@ -1,5 +1,6 @@
 import type {
   AgentNote,
+  AgentToken,
   AgentNoteList,
   ChatGptTokens,
   ClientConfig,
@@ -129,6 +130,14 @@ export const api = {
   /** Compare-and-swap on `version`; 409 means someone else wrote first. */
   updateVault: (body: { version: number; ciphertext: string }) =>
     request<{ version: number }>("/vault", sendJson("PUT", body)),
+  /** Shares or unshares your own agent review with people who trust you. */
+  setReviewShared: (owner: string, repo: string, number: number, id: number, shared: boolean) =>
+    request<void>(`${pullPath(owner, repo, number)}/reviews/${id}/shared`, sendJson("PUT", { shared })),
+  agentTokens: () => request<{ tokens: AgentToken[] }>("/agent-tokens"),
+  /** The token is only ever returned here. */
+  createAgentToken: (name: string) => request<{ token: string; record: AgentToken }>("/agent-tokens", postJson({ name })),
+  revokeAgentToken: (id: number) => request<void>(`/agent-tokens/${id}`, { method: "DELETE" }),
+
   trusted: () => request<{ trusted: TrustedReviewer[] }>("/trusted"),
   trust: (login: string, autoLoad: boolean) =>
     request<TrustedReviewer>(`/trusted/${encodeURIComponent(login)}`, sendJson("PUT", { auto_load: autoLoad })),

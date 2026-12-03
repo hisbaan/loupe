@@ -26,12 +26,13 @@ export function autoSelected(reviews: ReviewRecord[]): ReviewRecord | null {
 }
 
 /**
- * The newest review of earlier commits that can be updated incrementally (yours
- * or a trusted reviewer's), unless you already have a current review.
+ * The newest review of earlier commits that can be updated incrementally (yours,
+ * or a trusted reviewer's that Loupe generated), unless you already have a
+ * current review. Others' agent reviews aren't Loupe's to build on.
  */
 export function updatableReview(reviews: ReviewRecord[]): ReviewRecord | null {
   if (reviews.some((r) => r.current && r.trust === "mine")) return null
-  return reviews.find((r) => !r.current && r.trust !== "other") ?? null
+  return reviews.find((r) => !r.current && (r.trust === "mine" || (r.trust === "trusted" && r.source === "loupe"))) ?? null
 }
 
 /** How many of the pull request's reviewable hunks an earlier review still places in a section. */
