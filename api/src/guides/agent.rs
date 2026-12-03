@@ -260,15 +260,12 @@ pub async fn submit(
         }
         entry.attempts += 1;
         output::parse(&raw, &pr, &entry.prompt, &prompt::Carried::default()).map_err(|invalid| {
-            let message = match invalid {
-                output::Invalid::Malformed(err) => {
+            let message = match (invalid.fix(), invalid) {
+                (Some(fix), _) => format!("{fix} Then call submit_guide again."),
+                (None, output::Invalid::Malformed(err)) => {
                     format!("The guide doesn't match the format: {err}. Fix it and call submit_guide again.")
                 }
-                output::Invalid::MissingHunks { missing, .. } => format!(
-                    "The guide left these hunks out of every section: {}. Place every hunk listed under \
-                     \"Hunks\" in exactly one section and call submit_guide again.",
-                    missing.join(", ")
-                ),
+                (None, invalid) => format!("{invalid}. Fix it and call submit_guide again."),
             };
             (entry.attempts >= MAX_ATTEMPTS, message)
         })

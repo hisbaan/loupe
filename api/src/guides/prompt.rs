@@ -13,7 +13,7 @@ use crate::{
     pulls::{PullResponse, Stack},
 };
 
-pub const PROMPT_VERSION: i64 = 7;
+pub const PROMPT_VERSION: i64 = 8;
 
 /// Rough cap on diff text sent in one request. Larger pull requests are refused
 /// rather than guided in parts.
@@ -25,7 +25,7 @@ const MAX_BODY_CHARS: usize = 4_000;
 /// Opens the instructions.
 pub const INSTRUCTIONS: &str = r#"You are writing a guide to a GitHub pull request for the software engineer who will review it. They may be reviewing someone else's change, or checking their own before asking for review; either way, much of the code may have been written by a coding agent, so don't assume the reader already understands it. The engineer reads your guide alongside the diff and does the review themselves: the guide sets the order they read the change in, explains it, and points out its problems.
 
-Organise the change so it can be read in order of importance, explain each part in prose before its code, and say plainly what is routine.
+Organise the change so it can be read in order of importance, explain each part in prose before its code, and keep what is routine out of the way.
 
 Then look hard for real problems: bugs and wrong logic, unhandled edge cases and errors, security issues, data loss or migration risks, concurrency issues, performance problems, missing or inadequate tests for new behaviour, and code that is genuinely hard to follow. The reader may post your findings on GitHub or hand them to a coding agent to fix, so each must be specific, actionable and pinned to exact lines. Prefer fewer, high-confidence findings over many speculative ones, and don't report pure style preferences."#;
 
@@ -36,11 +36,14 @@ Each hunk is shown with line numbers: the first column is the line in the base (
 
 Produce:
 - summary: an overview of the pull request in 2-5 sentences of markdown: what it does and where the risk is.
-- sections: group the hunks by what they do together (a behaviour, a feature, a refactor), not by file. A section may span several files, and one file's hunks may be split across sections. Order sections by importance: core logic and anything risky first, supporting changes next, then tests, docs and wiring. Every hunk id listed under "Hunks" must appear in exactly one section, in the order it is best read. Usually 1-8 sections.
+- sections: group the hunks worth reading by what they do together (a behaviour, a feature, a refactor), not by file. A section may span several files, and one file's hunks may be split across sections; a section that just repeats one file's hunks in order is usually grouped by file rather than by purpose. Order sections by importance: core logic and anything risky first, supporting changes next, then tests and docs. Every hunk id listed under "Hunks" must appear exactly once: in one section, in the order it is best read, or in minor. Usually 1-8 sections.
   - title: a short name for what the section does.
-  - attention: read_closely for core business logic, security or auth, data handling and migrations, concurrency, public API or routing changes, algorithms, error handling on important paths, and anything that could break production or looks wrong; read for meaningful but lower-risk changes; skim for mechanical changes (renames, wiring, formatting, simple tests that mirror code).
+  - attention: read_closely for core business logic, security or auth, data handling and migrations, concurrency, public API or routing changes, algorithms, error handling on important paths, and anything that could break production or looks wrong; read for meaningful but lower-risk changes; skim for changes worth a look but not a careful read (simple tests that mirror code, mechanical changes too large or varied for minor).
   - overview: markdown shown above the section's code: what changed and how it works, what to check, and how it connects to other sections. A few sentences, at most two short paragraphs. Don't narrate each hunk.
   - diagram: a mermaid flowchart or sequenceDiagram (source only, no markdown fences) when control or data flow across several components is hard to follow from the code; otherwise null.
+- minor: hunks that need no more than a glance, which the reader sees folded under a short note instead of in a section: imports and re-exports, adding a name to a list, registry or route table, passing a new value through a call, renames that follow from a change elsewhere, formatting. Put them here even when they sit beside important code; the section about that code can say why they exist. Never put a hunk with a finding here, or one whose change matters on its own.
+  - hunk_id: the hunk.
+  - note: what it does, in a few words, e.g. "imports BillPayByCardRail".
 - findings: specific problems or questions, each pinned to lines. Don't invent problems; an empty list is fine. At most 30.
   - hunk_id: the hunk it is about.
   - side: "new" for lines in the head version (added or context lines), "old" only for removed lines.
@@ -69,13 +72,15 @@ Repository tools: list_files, read_file and grep read the repository at the base
 /// Appended to the instructions when updating an earlier guide after new commits.
 pub const UPDATE_INSTRUCTIONS: &str = r#"
 
-This updates an earlier guide to the same pull request after new commits. Hunks marked "unchanged" are identical to ones the earlier guide covered; their code is not repeated (use read_file if you need it) and their earlier notes and findings are kept. Add findings and hunk_notes only for hunks shown with code. Write the summary, sections and questions for the whole pull request as it is now; sections must still place every hunk, unchanged ones included."#;
+This updates an earlier guide to the same pull request after new commits. Hunks marked "unchanged" are identical to ones the earlier guide covered; their code is not repeated (use read_file if you need it) and their earlier notes and findings are kept. Add findings and hunk_notes only for hunks shown with code. Write the summary, sections, minor and questions for the whole pull request as it is now; every hunk, unchanged ones included, must still be in a section or in minor."#;
 
 /// What an earlier guide said about hunks that still exist unchanged.
 #[derive(Default)]
 pub struct Carried {
     pub findings: Vec<Finding>,
     pub notes: BTreeMap<String, String>,
+    /// Notes on the hunks the earlier guide called minor.
+    pub minor: BTreeMap<String, String>,
     /// Hunk ids the earlier guide covered and that are still in the diff.
     pub hunks: Vec<String>,
 }
@@ -205,6 +210,9 @@ pub fn build(pr: &PullResponse, previous: Option<&Previous>, stack: Option<&Stac
                     "\n[hunk id={} file={} unchanged since the earlier guide]",
                     hunk.id, f.file.filename
                 );
+                if let Some(note) = carried.minor.get(&hunk.id) {
+                    let _ = writeln!(input, "Earlier minor: {note}");
+                }
                 if let Some(note) = carried.notes.get(&hunk.id) {
                     let _ = writeln!(input, "Earlier note: {note}");
                 }
@@ -366,6 +374,7 @@ pub(crate) mod tests {
         let changed = pr.files[1].analysis.hunks[0].id.clone();
         let carried = Carried {
             notes: BTreeMap::from([(unchanged.clone(), "a rename".to_owned())]),
+            minor: BTreeMap::from([(unchanged.clone(), "renames a".to_owned())]),
             hunks: vec![unchanged.clone()],
             ..Default::default()
         };
@@ -378,7 +387,7 @@ pub(crate) mod tests {
         assert_eq!(prompt.hunks, vec![unchanged.clone(), changed.clone()]);
         assert_eq!(prompt.shown, vec![changed]);
         assert!(prompt.input.contains(&format!(
-            "[hunk id={unchanged} file=a.rs unchanged since the earlier guide]\nEarlier note: a rename"
+            "[hunk id={unchanged} file=a.rs unchanged since the earlier guide]\nEarlier minor: renames a\nEarlier note: a rename"
         )));
         assert!(!prompt.input.contains("new_a"));
         assert!(prompt.input.contains("new_b"));

@@ -8,9 +8,8 @@ use serde::{Deserialize, Serialize};
 
 pub const SCHEMA_VERSION: u32 = 3;
 
-/// Deterministic, verifiable classification from the pre-pass. The client can
-/// re-check these, so they may collapse a hunk even when the guide comes from
-/// someone you don't trust.
+/// Deterministic classification from the pre-pass, which collapses some
+/// hunks before any guide is written. A guide can fold more ([`Guide::minor`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HunkKind {
@@ -63,7 +62,7 @@ pub struct Section {
     /// Markdown.
     pub overview: String,
     /// In reading order. Every hunk not collapsed by the pre-pass is in exactly
-    /// one section.
+    /// one section, or in [`Guide::minor`].
     pub hunk_ids: Vec<String>,
     pub diagram: Option<Diagram>,
 }
@@ -122,6 +121,15 @@ pub struct Finding {
     pub suggestion: Option<String>,
 }
 
+/// A hunk not worth reading closely (an import, a line of wiring), shown
+/// folded with the rest of the minor changes instead of in a section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MinorHunk {
+    pub hunk_id: String,
+    /// What it does, in a few words.
+    pub note: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Guide {
     pub schema_version: u32,
@@ -129,6 +137,9 @@ pub struct Guide {
     pub summary: String,
     /// Most important first.
     pub sections: Vec<Section>,
+    /// Hunks that need no more than a glance. Never one with a finding.
+    #[serde(default)]
+    pub minor: Vec<MinorHunk>,
     pub findings: Vec<Finding>,
     /// Short notes on particular hunks, only where they add something.
     pub hunk_notes: BTreeMap<String, String>,
@@ -136,13 +147,15 @@ pub struct Guide {
 }
 
 impl Guide {
-    /// Hunk ids from the diff that no section places. A guide with missing
-    /// hunks must be rejected rather than silently rendered.
+    /// Hunk ids from the diff that neither a section nor [`Self::minor`]
+    /// places. A guide with missing hunks must be rejected rather than silently
+    /// rendered.
     pub fn missing_hunks<'a>(&self, diff_hunk_ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
         let placed: HashSet<&str> = self
             .sections
             .iter()
             .flat_map(|s| s.hunk_ids.iter().map(String::as_str))
+            .chain(self.minor.iter().map(|m| m.hunk_id.as_str()))
             .collect();
         diff_hunk_ids.into_iter().filter(|id| !placed.contains(id)).collect()
     }

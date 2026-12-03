@@ -559,10 +559,17 @@ fn carry(earlier: &Guide, pr: &PullResponse) -> prompt::Carried {
             .filter(|(id, _)| still(id))
             .map(|(id, n)| (id.clone(), n.clone()))
             .collect(),
+        minor: earlier
+            .minor
+            .iter()
+            .filter(|m| still(&m.hunk_id))
+            .map(|m| (m.hunk_id.clone(), m.note.clone()))
+            .collect(),
         hunks: earlier
             .sections
             .iter()
             .flat_map(|s| &s.hunk_ids)
+            .chain(earlier.minor.iter().map(|m| &m.hunk_id))
             .filter(|id| still(id))
             .cloned()
             .collect(),

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use loupe_protocol::guide::{
-    Attention, Category, Diagram, Finding, Guide, LineSide, SCHEMA_VERSION, Section, Severity,
+    Attention, Category, Diagram, Finding, Guide, LineSide, MinorHunk, SCHEMA_VERSION, Section, Severity,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,16 +24,26 @@ const MAX_SECTIONS: usize = 12;
 const MAX_FINDINGS: usize = 30;
 const MAX_TEXT: usize = 4_000;
 const MAX_NOTE: usize = 1_000;
+const MAX_MINOR_NOTE: usize = 200;
 const MAX_SUGGESTION: usize = 8_000;
 const MAX_DIAGRAM: usize = 8_000;
 
 pub fn schema() -> Value {
     let string = json!({ "type": "string" });
     let strings = json!({ "type": "array", "items": string });
+    let notes = json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hunk_id", "note"],
+            "properties": { "hunk_id": string, "note": string }
+        }
+    });
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["summary", "sections", "findings", "hunk_notes", "questions"],
+        "required": ["summary", "sections", "minor", "findings", "hunk_notes", "questions"],
         "properties": {
             "summary": string,
             "sections": {
@@ -64,6 +74,7 @@ pub fn schema() -> Value {
                     }
                 }
             },
+            "minor": notes,
             "findings": {
                 "type": "array",
                 "items": {
@@ -90,15 +101,7 @@ pub fn schema() -> Value {
                     }
                 }
             },
-            "hunk_notes": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["hunk_id", "note"],
-                    "properties": { "hunk_id": string, "note": string }
-                }
-            },
+            "hunk_notes": notes,
             "questions": strings
         }
     })
@@ -108,6 +111,8 @@ pub fn schema() -> Value {
 struct ModelGuide {
     summary: String,
     sections: Vec<ModelSection>,
+    #[serde(default)]
+    minor: Vec<ModelNote>,
     findings: Vec<ModelFinding>,
     hunk_notes: Vec<ModelNote>,
     questions: Vec<String>,
@@ -152,25 +157,41 @@ struct ModelNote {
 pub enum Invalid {
     #[error("the model's output didn't match the schema ({0})")]
     Malformed(#[from] serde_json::Error),
-    /// Sections left out some hunks; worth asking the model to fix.
+    /// Sections and minor left out some hunks.
     #[error("the model left {} of {total} changes out of the guide", missing.len())]
     MissingHunks { missing: Vec<String>, total: usize },
+    /// Hunks marked minor that have findings, which need a section.
+    #[error("the model marked {} changes with findings as minor", hunks.len())]
+    MinorWithFindings { hunks: Vec<String> },
 }
 
 impl Invalid {
-    /// Missing hunks are worth asking the model to fix; malformed output isn't.
+    /// What the model should fix, for problems worth asking it to fix
+    /// (everything but malformed output).
+    pub fn fix(&self) -> Option<String> {
+        match self {
+            Self::Malformed(_) => None,
+            Self::MissingHunks { missing, .. } => Some(format!(
+                "Your guide left these hunks out: {}. Place every hunk listed under \"Hunks\" in exactly one \
+                 section or in minor.",
+                missing.join(", ")
+            )),
+            Self::MinorWithFindings { hunks } => Some(format!(
+                "These hunks are in minor but have findings: {}. A hunk with a finding needs a section; move \
+                 each into one.",
+                hunks.join(", ")
+            )),
+        }
+    }
+
     pub fn rejection(self) -> Rejection {
         let error = format!("The model's guide was invalid: {self}.");
-        match self {
-            Self::MissingHunks { missing, .. } => Rejection::Repair {
-                message: format!(
-                    "Your guide left these hunks out of every section: {}. Answer again with the complete guide, \
-                     placing every hunk listed under \"Hunks\" in exactly one section.",
-                    missing.join(", ")
-                ),
+        match self.fix() {
+            Some(fix) => Rejection::Repair {
+                message: format!("{fix} Answer again with the complete guide."),
                 error,
             },
-            Self::Malformed(_) => Rejection::Fail(error),
+            None => Rejection::Fail(error),
         }
     }
 }
@@ -195,8 +216,9 @@ fn clip(s: String, max: usize) -> String {
 
 /// Parses and validates the model's guide.
 ///
-/// - Sections must place every hunk in `prompt.hunks`; unknown ids are dropped
-///   and a hunk listed twice stays in its first section.
+/// - Sections and minor must place every hunk in `prompt.hunks`; unknown ids
+///   are dropped and a hunk listed twice stays where it was first placed,
+///   sections before minor. A minor hunk can't have a finding.
 /// - Findings and notes count only on hunks shown with code; findings must
 ///   start inside their hunk on the side they name, and end lines are clamped.
 /// - `carried` findings and notes (from an earlier guide, on unchanged hunks)
@@ -247,6 +269,15 @@ pub fn parse(raw: &str, pr: &PullResponse, prompt: &Prompt, carried: &Carried) -
                 }),
         })
         .filter(|s| !s.hunk_ids.is_empty())
+        .collect();
+    let minor: Vec<MinorHunk> = model
+        .minor
+        .into_iter()
+        .filter(|m| placeable.contains(m.hunk_id.as_str()) && placed.insert(m.hunk_id.clone()))
+        .map(|m| MinorHunk {
+            hunk_id: m.hunk_id,
+            note: clip(m.note.trim().to_owned(), MAX_MINOR_NOTE),
+        })
         .collect();
 
     let mut findings = Vec::new();
@@ -299,6 +330,7 @@ pub fn parse(raw: &str, pr: &PullResponse, prompt: &Prompt, carried: &Carried) -
         schema_version: SCHEMA_VERSION,
         summary: clip(model.summary, MAX_TEXT),
         sections,
+        minor,
         findings,
         hunk_notes,
         questions: model.questions.into_iter().map(|q| clip(q, MAX_TEXT)).collect(),
@@ -310,6 +342,15 @@ pub fn parse(raw: &str, pr: &PullResponse, prompt: &Prompt, carried: &Carried) -
             missing: missing.into_iter().map(str::to_owned).collect(),
             total: prompt.hunks.len(),
         });
+    }
+    let with_findings: Vec<String> = guide
+        .minor
+        .iter()
+        .filter(|m| guide.findings.iter().any(|f| f.hunk_id == m.hunk_id))
+        .map(|m| m.hunk_id.clone())
+        .collect();
+    if !with_findings.is_empty() {
+        return Err(Invalid::MinorWithFindings { hunks: with_findings });
     }
     Ok(guide)
 }
@@ -339,8 +380,61 @@ mod tests {
     }
 
     fn output(sections: Vec<Value>, findings: Vec<Value>, notes: Vec<Value>) -> String {
-        json!({ "summary": "s", "sections": sections, "findings": findings, "hunk_notes": notes, "questions": [] })
-            .to_string()
+        with_minor(sections, vec![], findings, notes)
+    }
+
+    fn with_minor(sections: Vec<Value>, minor: Vec<Value>, findings: Vec<Value>, notes: Vec<Value>) -> String {
+        json!({ "summary": "s", "sections": sections, "minor": minor, "findings": findings, "hunk_notes": notes,
+                "questions": [] })
+        .to_string()
+    }
+
+    fn two_files() -> (PullResponse, Prompt, String, String) {
+        let pr = pr(vec![
+            file("a.rs", "@@ -1 +1 @@\n-old_a\n+new_a\n"),
+            file("b.rs", "@@ -1 +1 @@\n-old_b\n+new_b\n"),
+        ]);
+        let prompt = prompt::build(&pr, None, None).unwrap();
+        let (a, b) = (prompt.hunks[0].clone(), prompt.hunks[1].clone());
+        (pr, prompt, a, b)
+    }
+
+    #[test]
+    fn minor_places_hunks() {
+        let (pr, prompt, a, b) = two_files();
+        let raw = with_minor(
+            vec![section(&[&a])],
+            vec![
+                json!({ "hunk_id": b, "note": " imports b " }),
+                json!({ "hunk_id": a, "note": "already in a section" }),
+            ],
+            vec![],
+            vec![],
+        );
+        let guide = parse(&raw, &pr, &prompt, &Carried::default()).unwrap();
+        assert_eq!(guide.sections[0].hunk_ids, vec![a]);
+        assert_eq!(
+            guide.minor,
+            vec![MinorHunk {
+                hunk_id: b,
+                note: "imports b".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn minor_hunks_cant_have_findings() {
+        let (pr, prompt, a, b) = two_files();
+        let raw = with_minor(
+            vec![section(&[&a])],
+            vec![json!({ "hunk_id": b, "note": "n" })],
+            vec![finding(&b, "new", 1, 1)],
+            vec![],
+        );
+        match parse(&raw, &pr, &prompt, &Carried::default()) {
+            Err(Invalid::MinorWithFindings { hunks }) => assert_eq!(hunks, vec![b]),
+            other => panic!("expected minor with findings, got {other:?}"),
+        }
     }
 
     #[test]
@@ -417,6 +511,7 @@ mod tests {
             findings: vec![earlier],
             notes: BTreeMap::from([(unchanged.clone(), "kept".to_owned())]),
             hunks: vec![unchanged.clone()],
+            ..Default::default()
         };
         let previous = prompt::Previous {
             head_sha: "abc",
