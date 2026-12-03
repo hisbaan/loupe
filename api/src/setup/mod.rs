@@ -131,7 +131,7 @@ async fn manifest(
         "callback_urls": [format!("{public_url}/auth/github/callback")],
         "public": body.public,
         "request_oauth_on_install": false,
-        // Only what reviews need: code is read-only; pull requests are
+        // Only what Loupe needs: code is read-only; pull requests are
         // writable so reviewers can comment, approve and request changes.
         "default_permissions": {
             "contents": "read",

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
-use crate::{config::Config, crypto::Cipher, pulls::PullListCache, reviews::agent, setup::SetupState};
+use crate::{config::Config, crypto::Cipher, pulls::PullListCache, guides::agent, setup::SetupState};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -13,8 +13,8 @@ pub struct AppState {
     /// Present while the GitHub App hasn't been configured.
     pub setup: Option<Arc<SetupState>>,
     pub pull_lists: Arc<PullListCache>,
-    /// Reviews coding agents have started over MCP and not yet submitted.
-    pub agent_reviews: Arc<agent::Pending>,
+    /// Guides coding agents have started over MCP and not yet submitted.
+    pub agent_guides: Arc<agent::Pending>,
 }
 
 impl AppState {
@@ -32,7 +32,7 @@ impl AppState {
             cipher: Arc::new(cipher),
             http,
             pull_lists: Arc::default(),
-            agent_reviews: Arc::default(),
+            agent_guides: Arc::default(),
         }
     }
 }

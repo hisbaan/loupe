@@ -1,9 +1,9 @@
-//! Read-only repository tools the model can call while reviewing. They run
+//! Read-only repository tools the model can call while writing a guide. They run
 //! in-process against a [`Reader`] bound to the job's repository and commits;
 //! the model only picks a side, paths and a search pattern. Nothing here
 //! executes anything.
 //!
-//! Every call and every byte of output counts against a per-review budget,
+//! Every call and every byte of output counts against a per-guide budget,
 //! because the whole conversation is resent on each turn.
 
 use std::{collections::BTreeSet, fmt::Write};
@@ -101,7 +101,7 @@ struct GrepArgs {
     path_prefix: Option<String>,
 }
 
-/// How much a review may read through tools.
+/// How much a guide may read through tools.
 #[derive(Debug, Clone, Copy)]
 pub struct Budget {
     pub calls: usize,
@@ -131,7 +131,7 @@ impl<R: Reader> Toolbox<R> {
         self.calls >= self.budget.calls || self.output_bytes >= self.budget.output_bytes
     }
 
-    /// Paths the model read, for the review's provenance.
+    /// Paths the model read, for the guide's provenance.
     pub fn files_read(self) -> Vec<String> {
         self.files_read.into_iter().collect()
     }
@@ -152,10 +152,10 @@ impl<R: Reader> Toolbox<R> {
     }
 
     /// Runs one call. Problems are reported to the model as text so it can
-    /// correct itself; nothing here fails the review.
+    /// correct itself; nothing here fails the guide.
     pub async fn call(&mut self, name: &str, arguments: &str) -> String {
         if self.exhausted() {
-            return "Tool budget used up. Finish the review with what you have.".into();
+            return "Tool budget used up. Finish the guide with what you have.".into();
         }
         self.calls += 1;
         let result = match name {

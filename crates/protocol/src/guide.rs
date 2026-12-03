@@ -1,14 +1,15 @@
-//! The review schema produced by the model and stored in the cache. Bump
-//! [`SCHEMA_VERSION`] on any breaking change; cache keys include it.
+//! The guide schema: what the model produces to help a person review a pull
+//! request, stored in the cache. Bump [`SCHEMA_VERSION`] on any breaking change;
+//! cache keys include it.
 
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Deterministic, verifiable classification from the pre-pass. The client can
-/// re-check these, so they may collapse a hunk even when the review comes from
+/// re-check these, so they may collapse a hunk even when the guide comes from
 /// someone you don't trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,7 +41,7 @@ impl HunkKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Attention {
-    ReviewClosely,
+    ReadClosely,
     Read,
     Skim,
 }
@@ -61,7 +62,8 @@ pub struct Section {
     pub attention: Attention,
     /// Markdown.
     pub overview: String,
-    /// In reading order. Every reviewable hunk is in exactly one section.
+    /// In reading order. Every hunk not collapsed by the pre-pass is in exactly
+    /// one section.
     pub hunk_ids: Vec<String>,
     pub diagram: Option<Diagram>,
 }
@@ -87,7 +89,7 @@ pub enum Category {
     Convention,
     Test,
     Question,
-    /// The pull request's content seems to be trying to steer the review.
+    /// The pull request's content seems to be trying to steer the guide.
     Suspicious,
 }
 
@@ -104,7 +106,7 @@ pub enum LineSide {
 /// A specific problem or question, pinned to lines inside one hunk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
-    /// Stable within one review, e.g. `f3`.
+    /// Stable within one guide, e.g. `f3`.
     pub id: String,
     pub hunk_id: String,
     pub path: String,
@@ -121,7 +123,7 @@ pub struct Finding {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Review {
+pub struct Guide {
     pub schema_version: u32,
     /// Markdown overview of the whole pull request.
     pub summary: String,
@@ -133,8 +135,8 @@ pub struct Review {
     pub questions: Vec<String>,
 }
 
-impl Review {
-    /// Hunk ids from the diff that no section places. A review with missing
+impl Guide {
+    /// Hunk ids from the diff that no section places. A guide with missing
     /// hunks must be rejected rather than silently rendered.
     pub fn missing_hunks<'a>(&self, diff_hunk_ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
         let placed: HashSet<&str> = self

@@ -1,4 +1,4 @@
-//! Review generation plumbing: streaming progress to the browser over SSE, and
+//! Guide generation plumbing: streaming progress to the browser over SSE, and
 //! the model loop with read-only repository tools.
 
 use std::{convert::Infallible, future::Future, time::Duration};
@@ -123,7 +123,7 @@ where
 pub fn user_error(err: AppError) -> String {
     match err {
         AppError::Internal(_) => {
-            tracing::error!("review job failed: {err:#}");
+            tracing::error!("guide job failed: {err:#}");
             "Something went wrong".to_owned()
         }
         other => other.to_string(),

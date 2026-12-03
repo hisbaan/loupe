@@ -4,12 +4,12 @@ mod crypto;
 mod discussion;
 mod error;
 mod github;
+mod guides;
 mod inference;
 mod mcp;
 mod notes;
 mod prepass;
 mod pulls;
-mod reviews;
 mod settings;
 mod setup;
 mod source;
@@ -58,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(auth::api_routes())
         .merge(pulls::routes())
         .merge(discussion::routes())
-        .merge(reviews::routes())
+        .merge(guides::routes())
         .merge(mcp::routes())
         .merge(notes::routes())
         .merge(inference::routes())

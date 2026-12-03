@@ -1,11 +1,11 @@
 //! An MCP server (Streamable HTTP, stateless, JSON responses only) that lets the
-//! user's own coding agent review a pull request with its own model and tools:
-//! `start_review` hands it Loupe's prompt and input, `submit_review` takes the
-//! JSON back. See `reviews/agent.rs`.
+//! user's own coding agent write a guide to a pull request with its own model
+//! and tools: `start_guide` hands it Loupe's prompt and input, `submit_guide`
+//! takes the JSON back. See `guides/agent.rs`.
 //!
 //! Authenticated with an agent token (`tokens.rs`), which acts as its user here
 //! and nowhere else. The tools only read the pull request (with the user's own
-//! GitHub token) and store the user's own review; they never write to GitHub.
+//! GitHub token) and store the user's own guide; they never write to GitHub.
 
 mod tokens;
 
@@ -19,14 +19,15 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use crate::{auth::CurrentUser, error::AppError, reviews::agent, state::AppState};
+use crate::{auth::CurrentUser, error::AppError, guides::agent, state::AppState};
 
 /// Newest first; the first is offered when a client asks for one we don't know.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 
-const SERVER_INSTRUCTIONS: &str = "Loupe shows guided reviews of GitHub pull requests. To review one for the user, \
-call start_review with the pull request, read every page of the input it returns (read_review_input), review the \
-change following those instructions, and send the result with submit_review. The user reads the review in Loupe.";
+const SERVER_INSTRUCTIONS: &str = "Loupe helps people review GitHub pull requests with a guide: what the change does, \
+what deserves attention and in what order, and the problems found in it. To write a guide for the user, call \
+start_guide with the pull request, read every page of the input it returns (read_guide_input), write the guide \
+following those instructions, and send it with submit_guide. The user reads the guide in Loupe.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -128,11 +129,12 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 fn tool_definitions() -> Value {
     json!([
         {
-            "name": "start_review",
-            "title": "Start a Loupe review",
-            "description": "Starts a guided review of a GitHub pull request. Returns Loupe's review instructions and \
-                the pull request's diff, split into hunks with ids, as page 1 of the input. Read the remaining pages \
-                with read_review_input, then review and call submit_review.",
+            "name": "start_guide",
+            "title": "Start a Loupe guide",
+            "description": "Starts a guide to a GitHub pull request, which the user reads in Loupe to review it. \
+                Returns Loupe's instructions and the pull request's diff, split into hunks with ids, as page 1 of \
+                the input. Read the remaining pages with read_guide_input, then write the guide and call \
+                submit_guide.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -148,37 +150,37 @@ fn tool_definitions() -> Value {
             "annotations": { "readOnlyHint": true, "openWorldHint": true }
         },
         {
-            "name": "read_review_input",
-            "title": "Read more of a Loupe review's input",
-            "description": "Returns a page of a started review's input.",
+            "name": "read_guide_input",
+            "title": "Read more of a Loupe guide's input",
+            "description": "Returns a page of a started guide's input.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "review_id": { "type": "string", "description": "From start_review." },
+                    "guide_id": { "type": "string", "description": "From start_guide." },
                     "page": { "type": "integer", "minimum": 1 }
                 },
-                "required": ["review_id", "page"],
+                "required": ["guide_id", "page"],
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
         },
         {
-            "name": "submit_review",
-            "title": "Submit a Loupe review",
-            "description": "Submits the finished review. Loupe checks it against the pull request: if it's \
+            "name": "submit_guide",
+            "title": "Submit a Loupe guide",
+            "description": "Submits the finished guide. Loupe checks it against the pull request: if it's \
                 rejected, fix what the error says and submit again. It's saved privately for the user, who reads \
                 it in Loupe.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "review_id": { "type": "string", "description": "From start_review." },
+                    "guide_id": { "type": "string", "description": "From start_guide." },
                     "model": {
                         "type": "string",
-                        "description": "The model that wrote the review, e.g. claude-opus-4-5 or gpt-5.1-codex."
+                        "description": "The model that wrote the guide, e.g. claude-opus-4-5 or gpt-5.1-codex."
                     },
-                    "review": agent::review_schema()
+                    "guide": agent::guide_schema()
                 },
-                "required": ["review_id", "model", "review"],
+                "required": ["guide_id", "model", "guide"],
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
@@ -195,17 +197,17 @@ async fn call_tool(state: &AppState, user: &CurrentUser, name: &str, arguments: 
             .ok_or_else(|| format!("Missing the {key} argument."))
     };
     match name {
-        "start_review" => agent::start(state, user, string("pull_request")?).await,
-        "read_review_input" => {
+        "start_guide" => agent::start(state, user, string("pull_request")?).await,
+        "read_guide_input" => {
             let page = arguments
                 .get("page")
                 .and_then(Value::as_u64)
                 .ok_or("Missing the page argument.")?;
-            agent::read(state, user, string("review_id")?, page as usize)
+            agent::read(state, user, string("guide_id")?, page as usize)
         }
-        "submit_review" => {
-            let review = arguments.get("review").ok_or("Missing the review argument.")?;
-            agent::submit(state, user, string("review_id")?, string("model")?, review).await
+        "submit_guide" => {
+            let guide = arguments.get("guide").ok_or("Missing the guide argument.")?;
+            agent::submit(state, user, string("guide_id")?, string("model")?, guide).await
         }
         _ => Err(format!("Unknown tool {name}.")),
     }

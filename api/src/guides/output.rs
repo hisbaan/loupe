@@ -2,12 +2,12 @@
 //!
 //! Strict structured outputs don't allow maps or optional fields, so the model
 //! produces arrays and nulls, which are converted into
-//! [`loupe_protocol::review::Review`].
+//! [`loupe_protocol::guide::Guide`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use loupe_protocol::review::{
-    Attention, Category, Diagram, Finding, LineSide, Review, SCHEMA_VERSION, Section, Severity,
+use loupe_protocol::guide::{
+    Attention, Category, Diagram, Finding, Guide, LineSide, SCHEMA_VERSION, Section, Severity,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::pulls::PullResponse;
 
-pub const SCHEMA_NAME: &str = "review";
+pub const SCHEMA_NAME: &str = "guide";
 
 const MAX_SECTIONS: usize = 12;
 const MAX_FINDINGS: usize = 30;
@@ -44,7 +44,7 @@ pub fn schema() -> Value {
                     "required": ["title", "attention", "overview", "hunk_ids", "diagram"],
                     "properties": {
                         "title": string,
-                        "attention": { "type": "string", "enum": ["review_closely", "read", "skim"] },
+                        "attention": { "type": "string", "enum": ["read_closely", "read", "skim"] },
                         "overview": string,
                         "hunk_ids": strings,
                         "diagram": {
@@ -105,7 +105,7 @@ pub fn schema() -> Value {
 }
 
 #[derive(Deserialize)]
-struct ModelReview {
+struct ModelGuide {
     summary: String,
     sections: Vec<ModelSection>,
     findings: Vec<ModelFinding>,
@@ -147,24 +147,24 @@ struct ModelNote {
     note: String,
 }
 
-/// Why a review was rejected.
+/// Why a guide was rejected.
 #[derive(Debug, thiserror::Error)]
 pub enum Invalid {
     #[error("the model's output didn't match the schema ({0})")]
     Malformed(#[from] serde_json::Error),
     /// Sections left out some hunks; worth asking the model to fix.
-    #[error("the model left {} of {total} changes out of the review", missing.len())]
+    #[error("the model left {} of {total} changes out of the guide", missing.len())]
     MissingHunks { missing: Vec<String>, total: usize },
 }
 
 impl Invalid {
     /// Missing hunks are worth asking the model to fix; malformed output isn't.
     pub fn rejection(self) -> Rejection {
-        let error = format!("The model's review was invalid: {self}.");
+        let error = format!("The model's guide was invalid: {self}.");
         match self {
             Self::MissingHunks { missing, .. } => Rejection::Repair {
                 message: format!(
-                    "Your review left these hunks out of every section: {}. Answer again with the complete review, \
+                    "Your guide left these hunks out of every section: {}. Answer again with the complete guide, \
                      placing every hunk listed under \"Hunks\" in exactly one section.",
                     missing.join(", ")
                 ),
@@ -175,7 +175,7 @@ impl Invalid {
     }
 }
 
-/// Where a reviewable hunk sits in its file.
+/// Where a hunk sits in its file.
 struct HunkRange<'a> {
     path: &'a str,
     old: (u32, u32),
@@ -193,16 +193,16 @@ fn clip(s: String, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
-/// Parses and validates the model's review.
+/// Parses and validates the model's guide.
 ///
 /// - Sections must place every hunk in `prompt.hunks`; unknown ids are dropped
 ///   and a hunk listed twice stays in its first section.
 /// - Findings and notes count only on hunks shown with code; findings must
 ///   start inside their hunk on the side they name, and end lines are clamped.
-/// - `carried` findings and notes (from an earlier review, on unchanged hunks)
+/// - `carried` findings and notes (from an earlier guide, on unchanged hunks)
 ///   are kept as they were.
-pub fn parse(raw: &str, pr: &PullResponse, prompt: &Prompt, carried: &Carried) -> Result<Review, Invalid> {
-    let model: ModelReview = serde_json::from_str(raw)?;
+pub fn parse(raw: &str, pr: &PullResponse, prompt: &Prompt, carried: &Carried) -> Result<Guide, Invalid> {
+    let model: ModelGuide = serde_json::from_str(raw)?;
     let placeable: HashSet<&str> = prompt.hunks.iter().map(String::as_str).collect();
     let shown: HashSet<&str> = prompt.shown.iter().map(String::as_str).collect();
     let ranges: HashMap<&str, HunkRange> = pr
@@ -295,7 +295,7 @@ pub fn parse(raw: &str, pr: &PullResponse, prompt: &Prompt, carried: &Carried) -
         }
     }
 
-    let review = Review {
+    let guide = Guide {
         schema_version: SCHEMA_VERSION,
         summary: clip(model.summary, MAX_TEXT),
         sections,
@@ -304,20 +304,20 @@ pub fn parse(raw: &str, pr: &PullResponse, prompt: &Prompt, carried: &Carried) -
         questions: model.questions.into_iter().map(|q| clip(q, MAX_TEXT)).collect(),
     };
 
-    let missing = review.missing_hunks(prompt.hunks.iter().map(String::as_str));
+    let missing = guide.missing_hunks(prompt.hunks.iter().map(String::as_str));
     if !missing.is_empty() {
         return Err(Invalid::MissingHunks {
             missing: missing.into_iter().map(str::to_owned).collect(),
             total: prompt.hunks.len(),
         });
     }
-    Ok(review)
+    Ok(guide)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reviews::prompt::{
+    use crate::guides::prompt::{
         self,
         tests::{file, pr},
     };
@@ -330,7 +330,7 @@ mod tests {
     }
 
     fn section(ids: &[&str]) -> Value {
-        json!({ "title": "Core", "attention": "review_closely", "overview": "o", "hunk_ids": ids, "diagram": null })
+        json!({ "title": "Core", "attention": "read_closely", "overview": "o", "hunk_ids": ids, "diagram": null })
     }
 
     fn finding(hunk_id: &str, side: &str, start: i64, end: i64) -> Value {
@@ -351,10 +351,10 @@ mod tests {
             vec![],
             vec![],
         );
-        let review = parse(&raw, &pr, &prompt, &Carried::default()).unwrap();
+        let guide = parse(&raw, &pr, &prompt, &Carried::default()).unwrap();
         // The duplicate and the section left empty are dropped.
-        assert_eq!(review.sections.len(), 1);
-        assert_eq!(review.sections[0].hunk_ids, vec![id]);
+        assert_eq!(guide.sections.len(), 1);
+        assert_eq!(guide.sections[0].hunk_ids, vec![id]);
     }
 
     #[test]
@@ -383,13 +383,13 @@ mod tests {
                 json!({ "hunk_id": "h_unknown", "note": "n" }),
             ],
         );
-        let review = parse(&raw, &pr, &prompt, &Carried::default()).unwrap();
-        assert_eq!(review.findings.len(), 2);
-        assert_eq!((review.findings[0].start_line, review.findings[0].end_line), (11, 12));
-        assert_eq!(review.findings[0].path, "src/a.rs");
-        assert_eq!(review.findings[1].side, LineSide::Old);
-        assert_eq!(review.findings[1].id, "f2");
-        assert_eq!(review.hunk_notes.keys().collect::<Vec<_>>(), vec![&id]);
+        let guide = parse(&raw, &pr, &prompt, &Carried::default()).unwrap();
+        assert_eq!(guide.findings.len(), 2);
+        assert_eq!((guide.findings[0].start_line, guide.findings[0].end_line), (11, 12));
+        assert_eq!(guide.findings[0].path, "src/a.rs");
+        assert_eq!(guide.findings[1].side, LineSide::Old);
+        assert_eq!(guide.findings[1].id, "f2");
+        assert_eq!(guide.hunk_notes.keys().collect::<Vec<_>>(), vec![&id]);
     }
 
     #[test]
@@ -430,14 +430,14 @@ mod tests {
             vec![finding(&unchanged, "new", 1, 1), finding(&changed, "new", 1, 1)],
             vec![json!({ "hunk_id": unchanged, "note": "replaced" })],
         );
-        let review = parse(&raw, &pr, &prompt, &carried).unwrap();
-        let titles: Vec<(&str, &str)> = review
+        let guide = parse(&raw, &pr, &prompt, &carried).unwrap();
+        let titles: Vec<(&str, &str)> = guide
             .findings
             .iter()
             .map(|f| (f.id.as_str(), f.hunk_id.as_str()))
             .collect();
         assert_eq!(titles, vec![("f1", changed.as_str()), ("f2", unchanged.as_str())]);
-        assert_eq!(review.hunk_notes[&unchanged], "kept");
+        assert_eq!(guide.hunk_notes[&unchanged], "kept");
     }
 
     #[test]

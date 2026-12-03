@@ -1,6 +1,6 @@
 //! Agent notes: your private comments on a pull request's lines, handed to your
 //! coding agent as markdown (the export happens in the browser). Also what you
-//! decided about a review's findings. Every query is scoped to the requesting
+//! decided about a guide's findings. Every query is scoped to the requesting
 //! user; nothing here reaches GitHub.
 
 use axum::{

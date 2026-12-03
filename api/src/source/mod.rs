@@ -1,5 +1,5 @@
 //! Read-only access to a pull request's repository at its base and head
-//! commits, for the review tools. Everything goes through the GitHub API with
+//! commits, for the guide tools. Everything goes through the GitHub API with
 //! the job user's token; nothing is cloned. Trees and blobs are addressed by
 //! SHA, so they're cached in SQLite indefinitely (pruned only for space).
 //!
@@ -87,7 +87,7 @@ pub fn normalize(path: &str) -> &str {
     path.trim_matches('/')
 }
 
-/// Repository reads available to the review tools.
+/// Repository reads available to the guide tools.
 pub trait Reader: Sync {
     fn tree(&self, side: Side) -> impl Future<Output = AppResult<Arc<Tree>>> + Send;
     fn blob(&self, entry: &Entry) -> impl Future<Output = AppResult<Arc<Vec<u8>>>> + Send;

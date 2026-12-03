@@ -65,7 +65,7 @@ pub struct Pull {
 }
 
 impl Pull {
-    /// The repository the pull request targets; reviews are keyed by it.
+    /// The repository the pull request targets; guides are keyed by it.
     pub fn repo_id(&self) -> AppResult<i64> {
         self.base
             .repo

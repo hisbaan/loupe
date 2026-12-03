@@ -12,7 +12,7 @@ mod lockfile;
 mod paths;
 mod whitespace;
 
-use loupe_protocol::{hunk::hunk_id, review::HunkKind};
+use loupe_protocol::{hunk::hunk_id, guide::HunkKind};
 use serde::Serialize;
 
 use self::{

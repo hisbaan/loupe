@@ -1,7 +1,7 @@
 //! Stable hunk identifiers.
 //!
 //! A hunk id is derived from the file path and the hunk's own text, so the same
-//! hunk keeps its id across force-pushes that don't touch it, and a review can
+//! hunk keeps its id across force-pushes that don't touch it, and a guide can
 //! be checked for complete coverage of a diff.
 
 use sha2::{Digest, Sha256};

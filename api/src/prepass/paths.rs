@@ -1,6 +1,6 @@
 //! Classification from the file path alone.
 
-use loupe_protocol::review::HunkKind;
+use loupe_protocol::guide::HunkKind;
 
 #[derive(Debug, Default)]
 pub struct PathClass {

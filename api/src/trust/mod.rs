@@ -1,7 +1,7 @@
-//! Per-user lists of trusted reviewers: GitHub logins whose cached reviews are
-//! offered first (or shown straight away with `auto_load`), and whose reviews
+//! Per-user lists of trusted people: GitHub logins whose cached guides are
+//! offered first (or shown straight away with `auto_load`), and whose guides
 //! may be updated incrementally. Trust only affects presentation; access to a
-//! review is always checked against the reader's own GitHub permissions.
+//! guide is always checked against the reader's own GitHub permissions.
 
 use axum::{
     Json, Router,
@@ -76,7 +76,7 @@ async fn upsert(
         return Err(AppError::BadRequest("that isn't a valid GitHub username".into()));
     }
     if login.eq_ignore_ascii_case(&user.login) {
-        return Err(AppError::BadRequest("your own reviews are always trusted".into()));
+        return Err(AppError::BadRequest("your own guides are always trusted".into()));
     }
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM trusted_users WHERE user_id = ? AND login != ?")
         .bind(user.id)
