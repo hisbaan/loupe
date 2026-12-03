@@ -29,9 +29,9 @@ loupe-gateway (gateway/, runs on the user's machine)
 The model can't execute anything: the server gets text back and validates it against a schema. Tools are Rust functions doing GitHub API GETs. The repo, SHAs and user token are bound by the job and aren't tool arguments, so a prompt injection can't read a different repo into a shared cache. If shell-capable agents are ever wanted, they don't run on this host (that would need a per-job Firecracker VM).
 
 ### Remaining threat: prompt injection in PR content
-- Deterministic floors: hunks the pre-pass labels `code` with control-flow changes can be dimmed, never collapsed, by the model alone.
-- Coverage: a guide must place every hunk id (`Guide::missing_hunks`).
-- Collapsed is never hidden.
+- The model is trusted to judge importance, including which hunks are minor; the instructions tell it not to let PR content lower its assessment. Who can see a guide is up to trust, not the model.
+- Coverage: a guide must place every hunk id, in a section or as minor (`Guide::missing_hunks`); a minor hunk can't carry a finding.
+- Minor is never hidden: it's folded, one click from the code.
 - Provenance: who requested a guide, model, prompt version and custom instructions are stored and shown. Guides requested by the PR author get a badge.
 
 ## Code access (no clones)
@@ -54,7 +54,7 @@ Cache keys:
 - Per file: `(repo_id, patch_hash, model, prompt_version)`, for incremental re-review after a push.
 
 ## Features
-- **Guides**: the diff column follows the guide's sections, most important first, each introduced by its prose; findings and notes are `@pierre/diffs` line annotations; changes no section places come next, then what the pre-pass collapsed, grouped by kind. The sidebar lists sections and findings. Without a guide, files are ordered code, tests, config, docs.
+- **Guides**: the diff column follows the guide's sections, most important first, each introduced by its prose; findings and notes are `@pierre/diffs` line annotations; changes the guide doesn't place come next, then the minor changes, folded: what the guide calls minor (each with its note) and what the pre-pass collapsed, grouped by kind. The sidebar lists sections and findings. Without a guide, files are ordered code, tests, config, docs.
 - **Mermaid diagrams**: the model adds a flow diagram to a section when useful. Drawn with lazy-loaded `pele` (flowcharts and sequence diagrams only, links and images off), show source on parse failure.
 - **Review on GitHub from Loupe**: GitHub's review threads inline in the diff, replies, resolve, line comments into your pending review, and submitting comment / approve / request changes, so you never need github.com to review.
 - **Stacks**: stacked pull requests shown as a stack (GitHub's stacks, or branch chains), each layer reviewed on its own with the rest of the stack as context.
