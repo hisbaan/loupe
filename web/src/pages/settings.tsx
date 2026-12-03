@@ -25,7 +25,7 @@ import {
 } from "@/lib/settings"
 import { cn, timeAgo } from "@/lib/utils"
 import { currentLogin, passphraseProblem, useVault, vault, type VaultContents } from "@/lib/vault/store"
-import type { AgentToken, TrustedReviewer, VaultKeyRecord } from "@/lib/types"
+import type { AgentToken, TrustedUser, VaultKeyRecord } from "@/lib/types"
 
 const REPO_URL = "https://github.com/hisbaan/loupe"
 
@@ -68,7 +68,7 @@ export function SettingsPage() {
         <p className="-mt-4 text-sm text-neutral-500">
           Saved to your account, so they follow you to other computers. Credentials stay in your vault.
         </p>
-        <ReviewSection contents={state.status === "unlocked" ? state.contents : null} />
+        <GuideSection contents={state.status === "unlocked" ? state.contents : null} />
         <DiffViewSection />
         {state.status !== "signed_out" && <GitHubSection />}
         {state.status !== "signed_out" && <TrustedSection />}
@@ -128,8 +128,8 @@ const themeChoices = (names: string[]) => names.map((name) => ({ value: name, la
 
 const ALL_PROVIDERS: Provider[] = ["chatgpt", "api_key"]
 
-/** Which model generates reviews. `contents` is null while the vault is locked. */
-function ReviewSection({ contents }: { contents: VaultContents | null }) {
+/** Which model generates guides. `contents` is null while the vault is locked. */
+function GuideSection({ contents }: { contents: VaultContents | null }) {
   const { inference } = useSettings()
   const connected = contents ? availableProviders(contents) : []
   const preferred = useInferencePreferences(connected).provider
@@ -148,7 +148,7 @@ function ReviewSection({ contents }: { contents: VaultContents | null }) {
   }
 
   return (
-    <Section title="Reviews">
+    <Section title="Guides">
       <div className="flex flex-col gap-2 text-sm">
         {choices.length > 1 && (
           <SelectRow
@@ -317,7 +317,7 @@ function GitHubSection() {
 }
 
 function TrustedSection() {
-  const [trusted, setTrusted] = useState<TrustedReviewer[] | null>(null)
+  const [trusted, setTrusted] = useState<TrustedUser[] | null>(null)
   const [login, setLogin] = useState("")
   const [autoLoad, setAutoLoad] = useState(false)
   const { busy, error, run } = useAction()
@@ -352,9 +352,9 @@ function TrustedSection() {
   }
 
   return (
-    <Section title="Trusted reviewers">
+    <Section title="Trusted people">
       <p className="mb-3 text-sm text-neutral-500">
-        When one of these people has already generated a review of a pull request, Loupe offers theirs first, and
+        When one of these people has already generated a guide to a pull request, Loupe offers theirs first, and
         you can update it after new commits. With auto-load on, it's shown straight away.
       </p>
       {trusted && trusted.length > 0 && (
@@ -429,9 +429,9 @@ function AgentSection() {
   return (
     <Section title="Coding agents">
       <p className="mb-3 text-sm text-neutral-500">
-        Your own coding agent (Claude Code, Codex, Cursor…) can write reviews with its own model through Loupe's MCP
-        server, with no inference credentials here. Add the server with a token, then ask it to "review &lt;pull
-        request URL&gt; with Loupe". Its reviews are private to you until you share them, and then only people who
+        Your own coding agent (Claude Code, Codex, Cursor…) can write guides with its own model through Loupe's MCP
+        server, with no inference credentials here. Add the server with a token, then ask it to "write a Loupe guide
+        to &lt;pull request URL&gt;". Its guides are private to you until you share them, and then only people who
         trust you see them.
       </p>
       {tokens && tokens.length > 0 && (
@@ -532,7 +532,7 @@ function ChatGptSection({ contents }: { contents: VaultContents }) {
       ) : (
         <div className="flex flex-col gap-2 text-sm text-neutral-500">
           <p>
-            Use your ChatGPT plan for reviews. Sign-in runs on your own computer with{" "}
+            Use your ChatGPT plan for guides. Sign-in runs on your own computer with{" "}
             <code className="font-mono">loupe-gateway</code>, so your ChatGPT tokens never pass through this server
             unencrypted. Install it:
           </p>

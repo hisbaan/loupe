@@ -173,7 +173,7 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
         </div>
       </div>
 
-      {/* Keyed by head commit so loading new commits refetches which reviews are current. */}
+      {/* Keyed by head commit so loading new commits refetches which guides are current. */}
       {mode === "review" && (
         <PullReview key={pull.head.sha} owner={owner} repo={repo} number={number} pr={result.data} discussion={discussion} />
       )}

@@ -1,8 +1,8 @@
-import type { ReviewRecord } from "@/lib/types"
+import type { GuideRecord } from "@/lib/types"
 
 const BADGE = "rounded px-1.5 py-0.5 text-xs font-medium"
 
-export function ProvenanceBadges({ record }: { record: ReviewRecord }) {
+export function ProvenanceBadges({ record }: { record: GuideRecord }) {
   return (
     <>
       {record.trust === "mine" && (
@@ -27,7 +27,7 @@ export function ProvenanceBadges({ record }: { record: ReviewRecord }) {
       {record.requested_by_author && (
         <span
           className={`${BADGE} bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300`}
-          title="The pull request's author requested this review of their own change"
+          title="The pull request's author requested this guide to their own change"
         >
           By PR author
         </span>

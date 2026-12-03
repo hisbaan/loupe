@@ -1,35 +1,35 @@
-// Where each change goes in the diff column: in a review's sections, most
-// important first, then anything the review doesn't place, then what the
+// Where each change goes in the diff column: in a guide's sections, most
+// important first, then anything the guide doesn't place, then what the
 // pre-pass collapsed.
 
 import { alignedHunks, defaultOrder, sliceHunks, splitCollapsed, type CollapsedGroup, type FileSlice } from "@/lib/patch"
-import type { AnalyzedFile, Review, Section } from "@/lib/types"
+import type { AnalyzedFile, Guide, Section } from "@/lib/types"
 
 export type SectionLayout = { section: Section; index: number; slices: FileSlice[] }
 
-export type ReviewLayout = {
+export type GuideLayout = {
   sections: SectionLayout[]
-  /** Reviewable changes no section places, e.g. new since an earlier commit's review. */
+  /** Reviewable changes no section places, e.g. new since the guide's commit. */
   rest: FileSlice[]
   collapsed: CollapsedGroup[]
 }
 
 /**
- * Lays the diff out by the review's sections. Within a section, a file's
+ * Lays the diff out by the guide's sections. Within a section, a file's
  * hunks share one card, files in the order the section first mentions them. A
  * file whose hunks the client can't split goes whole into the first section
  * that mentions it.
  */
-export function reviewLayout(review: Review | null, files: AnalyzedFile[]): ReviewLayout {
+export function guideLayout(guide: Guide | null, files: AnalyzedFile[]): GuideLayout {
   const { review: reviewable, collapsed } = splitCollapsed(files)
-  if (!review) return { sections: [], rest: defaultOrder(reviewable), collapsed }
+  if (!guide) return { sections: [], rest: defaultOrder(reviewable), collapsed }
 
   const sliceOf = new Map<string, FileSlice>()
   for (const slice of reviewable) for (const h of sliceHunks(slice)) sliceOf.set(h.id, slice)
   const splittable = (file: AnalyzedFile) => alignedHunks(file) != null
 
   const placed = new Set<string>()
-  const sections = review.sections.map((section, index) => {
+  const sections = guide.sections.map((section, index) => {
     const byFile = new Map<string, FileSlice>()
     for (const id of section.hunk_ids) {
       const slice = sliceOf.get(id)

@@ -1,5 +1,5 @@
 // Agent notes: private comments for your coding agent, what you decided about a
-// review's findings, where each comment goes (GitHub or your agent), and the
+// guide's findings, where each comment goes (GitHub or your agent), and the
 // markdown handed to the agent.
 
 import { useCallback, useEffect, useState } from "react"
@@ -72,7 +72,7 @@ export function useAgentNotes(owner: string, repo: string, number: number): Agen
 }
 
 /**
- * Identifies a finding across reviews of the pull request: incremental updates
+ * Identifies a finding across guides to the pull request: incremental updates
  * renumber findings but carry unchanged ones over as they were.
  */
 export function findingKey(finding: Finding): string {

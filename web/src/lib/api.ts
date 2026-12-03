@@ -7,6 +7,7 @@ import type {
   Credential,
   Discussion,
   FindingDecision,
+  GuideRecord,
   JobProgress,
   JobRequest,
   LineCommentRequest,
@@ -15,10 +16,9 @@ import type {
   NewVaultKey,
   PullResponse,
   PullListResponse,
-  ReviewRecord,
   Stack,
   ReviewEvent,
-  TrustedReviewer,
+  TrustedUser,
   VaultKeyRecord,
   VaultRecord,
 } from "@/lib/types"
@@ -117,8 +117,8 @@ export const api = {
     request<void>(`/discussion/${kind}/${encodeURIComponent(id)}`, sendJson("PATCH", { body })),
   deleteComment: (kind: CommentKind, id: string) =>
     request<void>(`/discussion/${kind}/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  reviews: (owner: string, repo: string, number: number) =>
-    request<{ reviews: ReviewRecord[] }>(`${pullPath(owner, repo, number)}/reviews`),
+  guides: (owner: string, repo: string, number: number) =>
+    request<{ guides: GuideRecord[] }>(`${pullPath(owner, repo, number)}/guides`),
   models: (credential: Credential) => request<{ models: string[] }>("/inference/models", postJson({ credential })),
   /** Relayed through the server; 410 means the user has to sign in again. */
   refreshChatgpt: (body: { client_id: string; refresh_token: string }) =>
@@ -130,31 +130,31 @@ export const api = {
   /** Compare-and-swap on `version`; 409 means someone else wrote first. */
   updateVault: (body: { version: number; ciphertext: string }) =>
     request<{ version: number }>("/vault", sendJson("PUT", body)),
-  /** Shares or unshares your own agent review with people who trust you. */
-  setReviewShared: (owner: string, repo: string, number: number, id: number, shared: boolean) =>
-    request<void>(`${pullPath(owner, repo, number)}/reviews/${id}/shared`, sendJson("PUT", { shared })),
+  /** Shares or unshares your own agent guide with people who trust you. */
+  setGuideShared: (owner: string, repo: string, number: number, id: number, shared: boolean) =>
+    request<void>(`${pullPath(owner, repo, number)}/guides/${id}/shared`, sendJson("PUT", { shared })),
   agentTokens: () => request<{ tokens: AgentToken[] }>("/agent-tokens"),
   /** The token is only ever returned here. */
   createAgentToken: (name: string) => request<{ token: string; record: AgentToken }>("/agent-tokens", postJson({ name })),
   revokeAgentToken: (id: number) => request<void>(`/agent-tokens/${id}`, { method: "DELETE" }),
 
-  trusted: () => request<{ trusted: TrustedReviewer[] }>("/trusted"),
+  trusted: () => request<{ trusted: TrustedUser[] }>("/trusted"),
   trust: (login: string, autoLoad: boolean) =>
-    request<TrustedReviewer>(`/trusted/${encodeURIComponent(login)}`, sendJson("PUT", { auto_load: autoLoad })),
+    request<TrustedUser>(`/trusted/${encodeURIComponent(login)}`, sendJson("PUT", { auto_load: autoLoad })),
   untrust: (login: string) => request<void>(`/trusted/${encodeURIComponent(login)}`, { method: "DELETE" }),
 
   deleteVault: () => request<void>("/vault", { method: "DELETE" }),
   addVaultKey: (key: NewVaultKey) => request<VaultKeyRecord>("/vault/keys", postJson(key)),
   removeVaultKey: (id: number) => request<void>(`/vault/keys/${id}`, { method: "DELETE" }),
 
-  /** Starts a review and reports progress until it finishes or fails. */
-  generateReview: (
+  /** Starts a guide and reports progress until it finishes or fails. */
+  generateGuide: (
     owner: string,
     repo: string,
     number: number,
     body: JobRequest & { based_on?: number },
-    onProgress: (progress: JobProgress<ReviewRecord>) => void,
-  ) => runJob(`${pullPath(owner, repo, number)}/reviews`, body, onProgress),
+    onProgress: (progress: JobProgress<GuideRecord>) => void,
+  ) => runJob(`${pullPath(owner, repo, number)}/guides`, body, onProgress),
 
   /** Your agent notes on a pull request, and what you decided about its findings. */
   notes: (owner: string, repo: string, number: number) =>

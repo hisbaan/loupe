@@ -1,7 +1,7 @@
 import { Markdown } from "@/components/markdown"
 import { noteClass } from "@/components/ui"
 
-/** The review's note on a hunk, shown at its top. */
+/** The guide's note on a hunk, shown at its top. */
 export function HunkNote({ note, baseUrl }: { note: string; baseUrl: string }) {
   return (
     <div className={noteClass}>

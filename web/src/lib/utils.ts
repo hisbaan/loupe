@@ -26,7 +26,7 @@ let releaseHold: (() => void) | null = null
 
 /**
  * Scrolls to what `find` returns and keeps it in place while the page around
- * it is still loading (a review arriving shifts everything below its summary),
+ * it is still loading (a guide arriving shifts everything below its summary),
  * until it has stayed put for a while or you scroll yourself. `find` is asked
  * again every frame, so it can return something better once that renders.
  */

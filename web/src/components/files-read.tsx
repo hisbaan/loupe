@@ -1,4 +1,4 @@
-/** Which repository files the model read while reviewing, as a disclosure. */
+/** Which repository files the model read while writing the guide, as a disclosure. */
 export function FilesRead({ files }: { files: string[] }) {
   if (files.length === 0) return <span>read no other files</span>
   return (

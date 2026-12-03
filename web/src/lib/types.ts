@@ -37,7 +37,7 @@ export type PullFile = {
   patch: string | null
 }
 
-// Mirrors loupe_protocol::review::HunkKind.
+// Mirrors loupe_protocol::guide::HunkKind.
 export type HunkKind =
   | "code"
   | "import_only"
@@ -196,8 +196,8 @@ export type LineCommentRequest = {
   review: boolean
 }
 
-// Mirrors loupe_protocol::review.
-export type Attention = "review_closely" | "read" | "skim"
+// Mirrors loupe_protocol::guide.
+export type Attention = "read_closely" | "read" | "skim"
 
 export type Diagram = {
   kind: string
@@ -210,7 +210,7 @@ export type Section = {
   attention: Attention
   /** Markdown, shown above the section's code. */
   overview: string
-  /** In reading order; every reviewable hunk is in exactly one section. */
+  /** In reading order; every hunk the pre-pass didn't collapse is in exactly one section. */
   hunk_ids: string[]
   diagram: Diagram | null
 }
@@ -235,7 +235,7 @@ export type Finding = {
   suggestion: string | null
 }
 
-export type Review = {
+export type Guide = {
   schema_version: number
   /** Markdown overview. */
   summary: string
@@ -246,7 +246,7 @@ export type Review = {
   questions: string[]
 }
 
-// Mirrors api/src/reviews/job.rs.
+// Mirrors api/src/guides/job.rs.
 export type Effort = "quick" | "standard" | "thorough"
 
 /** What every generation job is sent. */
@@ -256,8 +256,8 @@ export type JobRequest = {
   effort: Effort
 }
 
-// Mirrors api/src/reviews.
-export type ReviewRecord = {
+// Mirrors api/src/guides.
+export type GuideRecord = {
   id: number
   model: string
   prompt_version: number
@@ -271,16 +271,16 @@ export type ReviewRecord = {
   /** Covers the pull request's current base and head commits. */
   current: boolean
   trust: "mine" | "trusted" | "other"
-  /** The viewer chose to see this requester's reviews without being asked. */
+  /** The viewer chose to see this requester's guides without being asked. */
   auto_load: boolean
-  /** The pull request's author requested this review of their own change. */
+  /** The pull request's author requested this guide to their own change. */
   requested_by_author: boolean
   updated_from: { login: string; head_sha: string } | null
   /** Who ran the model: Loupe, or the requester's own coding agent over MCP. */
   source: "loupe" | "agent"
-  /** Agent reviews start private to their requester; Loupe's are always shared. */
+  /** Agent guides start private to their requester; Loupe's are always shared. */
   shared: boolean
-  review: Review
+  guide: Guide
 }
 
 // Mirrors api/src/mcp/tokens.rs.
@@ -292,19 +292,19 @@ export type AgentToken = {
 }
 
 // Mirrors api/src/trust.
-export type TrustedReviewer = {
+export type TrustedUser = {
   login: string
   auto_load: boolean
 }
 
-/** Progress events from a generation job (`api/src/reviews/job.rs`). */
+/** Progress events from a generation job (`api/src/guides/job.rs`). */
 export type JobProgress<R> =
   | { type: "status"; message: string }
   | { type: "generating"; chars: number }
   | { type: "done"; record: R }
   | { type: "error"; message: string }
 
-export type ReviewProgress = JobProgress<ReviewRecord>
+export type GuideProgress = JobProgress<GuideRecord>
 
 // Mirrors api/src/notes: private notes for your coding agent.
 export type AgentNote = {
@@ -320,7 +320,7 @@ export type AgentNote = {
   /** The lines as the diff showed them. */
   snippet: string | null
   body: string
-  /** The review finding it was accepted from. */
+  /** The guide finding it was accepted from. */
   finding_key: string | null
   resolved: boolean
   /** The head commit when it was last handed to your agent. */

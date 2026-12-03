@@ -16,7 +16,7 @@ export type InferenceSettings = {
   effort: Effort
 }
 
-/** Mirrors api/src/reviews/job.rs `Effort`. */
+/** Mirrors api/src/guides/job.rs `Effort`. */
 export const EFFORTS: { value: Effort; label: string; description: string }[] = [
   { value: "quick", label: "Quick", description: "Thinks briefly and takes a quick look at code outside the diff. Fastest." },
   {

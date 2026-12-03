@@ -2,10 +2,10 @@ import { useState } from "react"
 import { Link } from "@/components/link"
 import { linkButtonClass, smallButtonClass } from "@/components/ui"
 
-/** Having your own coding agent write the review instead, through Loupe's MCP server. */
-export function AgentReviewHint({ pullUrl }: { pullUrl: string }) {
+/** Having your own coding agent write the guide instead, through Loupe's MCP server. */
+export function AgentGuideHint({ pullUrl }: { pullUrl: string }) {
   const [copied, setCopied] = useState(false)
-  const ask = `Review ${pullUrl} with Loupe`
+  const ask = `Write a Loupe guide to ${pullUrl}`
 
   return (
     <div className="flex flex-col gap-1.5 text-sm text-neutral-500">

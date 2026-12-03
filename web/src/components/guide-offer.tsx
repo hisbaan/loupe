@@ -1,18 +1,18 @@
 import { ProvenanceBadges } from "@/components/provenance-badges"
 import { buttonClass } from "@/components/ui"
-import { coverage, shortSha } from "@/lib/reviews"
+import { coverage, shortSha } from "@/lib/guides"
 import { timeAgo } from "@/lib/utils"
-import type { AnalyzedFile, ReviewRecord } from "@/lib/types"
+import type { AnalyzedFile, GuideRecord } from "@/lib/types"
 
-type ReviewOfferProps = {
-  record: ReviewRecord
+type GuideOfferProps = {
+  record: GuideRecord
   files: AnalyzedFile[]
   onUse: () => void
   onDismiss: () => void
 }
 
-/** "@alice already generated a review. Use it?" */
-export function ReviewOffer({ record, files, onUse, onDismiss }: ReviewOfferProps) {
+/** "@alice already generated a guide. Use it?" */
+export function GuideOffer({ record, files, onUse, onDismiss }: GuideOfferProps) {
   const who = record.trust === "mine" ? "You" : `@${record.requested_by.login}`
   const { covered, total } = coverage(record, files)
   return (
@@ -20,7 +20,7 @@ export function ReviewOffer({ record, files, onUse, onDismiss }: ReviewOfferProp
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-2">
           <span>
-            {who} {record.source === "agent" ? "had a coding agent write" : "generated"} a review{" "}
+            {who} {record.source === "agent" ? "had a coding agent write" : "generated"} a guide{" "}
             {timeAgo(record.created_at)} with {record.model}
             {record.current ? "." : ` for an earlier commit (${shortSha(record.head_sha)}).`}
           </span>

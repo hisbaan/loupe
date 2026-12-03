@@ -1,17 +1,17 @@
 import type { DiffLineAnnotation } from "@pierre/diffs"
 import { useEffect, useState } from "react"
+import { AgentGuideHint } from "@/components/agent-guide-hint"
 import { AgentNoteView } from "@/components/agent-note"
 import { AgentPanel } from "@/components/agent-panel"
-import { AgentReviewHint } from "@/components/agent-review-hint"
 import { CommentComposer, type GitHubTarget } from "@/components/comment-composer"
 import { FindingList, FindingNote } from "@/components/finding-note"
 import { GenerateControls, type GenerateAction } from "@/components/generate-controls"
+import { GuideList } from "@/components/guide-list"
+import { GuideOffer } from "@/components/guide-offer"
+import { GuideContents, GuideDiff } from "@/components/guide-sections"
+import { GuideSummary } from "@/components/guide-summary"
 import { HunkNote } from "@/components/hunk-note"
 import { ReviewColumns } from "@/components/review-columns"
-import { ReviewList } from "@/components/review-list"
-import { ReviewOffer } from "@/components/review-offer"
-import { ReviewContents, ReviewDiff } from "@/components/review-sections"
-import { ReviewSummary } from "@/components/review-summary"
 import { ThreadView, type DraftLineComment } from "@/components/review-thread"
 import { noteClass } from "@/components/ui"
 import { api } from "@/lib/api"
@@ -26,10 +26,10 @@ import {
   useAgentNotes,
   useDestination,
 } from "@/lib/notes"
-import { reviewLayout } from "@/lib/review-layout"
-import { autoSelected, findingAnnotations, hunkNoteAnnotations, shortSha, updatableReview } from "@/lib/reviews"
+import { guideLayout } from "@/lib/guide-layout"
+import { autoSelected, findingAnnotations, hunkNoteAnnotations, shortSha, updatableGuide } from "@/lib/guides"
 import { githubFileUrl } from "@/lib/utils"
-import type { AgentNote, AnalyzedFile, Finding, LineSide, PullResponse, ReviewRecord, ReviewThread } from "@/lib/types"
+import type { AgentNote, AnalyzedFile, Finding, GuideRecord, LineSide, PullResponse, ReviewThread } from "@/lib/types"
 
 type PullReviewProps = {
   owner: string
@@ -54,14 +54,14 @@ type Annotated = { note: Note }
 const diffSide = (side: LineSide) => (side === "old" ? ("deletions" as const) : ("additions" as const))
 
 /**
- * The pull request's review: the generated review, GitHub's threads, and your
+ * Reviewing the pull request: the generated guide, GitHub's threads, and your
  * private notes for your coding agent, in one diff. Each new comment goes to
  * GitHub or to your agent; the choice sticks per pull request.
  */
 export function PullReview({ owner, repo, number, pr, discussion }: PullReviewProps) {
   const { pull, files } = pr
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [reviews, setReviews] = useState<ReviewRecord[]>([])
+  const [guides, setGuides] = useState<GuideRecord[]>([])
   // null: nothing chosen yet, so fall back to the automatic choice.
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [offerDismissed, setOfferDismissed] = useState(false)
@@ -78,11 +78,11 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
   useEffect(() => {
     let cancelled = false
     const load = () =>
-      api.reviews(owner, repo, number).then((r) => {
-        if (!cancelled && r.ok) setReviews(r.data.reviews)
+      api.guides(owner, repo, number).then((r) => {
+        if (!cancelled && r.ok) setGuides(r.data.guides)
       })
     load()
-    // Coding agents submit reviews from elsewhere; pick them up on coming back.
+    // Coding agents submit guides from elsewhere; pick them up on coming back.
     window.addEventListener("focus", load)
     return () => {
       cancelled = true
@@ -90,29 +90,29 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
     }
   }, [owner, repo, number])
 
-  const record = reviews.find((r) => r.id === selectedId) ?? autoSelected(reviews)
-  // Offer the best remaining review: current before earlier commits, then
+  const record = guides.find((r) => r.id === selectedId) ?? autoSelected(guides)
+  // Offer the best remaining guide: current before earlier commits, then
   // trusted before others (the list is already newest first).
   const offer =
     record || offerDismissed
       ? null
-      : ([...reviews].sort((a, b) => Number(b.current) - Number(a.current) || trustRank(a) - trustRank(b))[0] ?? null)
+      : ([...guides].sort((a, b) => Number(b.current) - Number(a.current) || trustRank(a) - trustRank(b))[0] ?? null)
 
   async function setShared(id: number, shared: boolean) {
-    const result = await api.setReviewShared(owner, repo, number, id, shared)
+    const result = await api.setGuideShared(owner, repo, number, id, shared)
     if (!result.ok) return result.error
-    setReviews((rs) => rs.map((r) => (r.id === id ? { ...r, shared } : r)))
+    setGuides((rs) => rs.map((r) => (r.id === id ? { ...r, shared } : r)))
     return null
   }
 
-  function addReview(added: ReviewRecord) {
-    setReviews((rs) => [added, ...rs.filter((r) => r.id !== added.id)])
+  function addGuide(added: GuideRecord) {
+    setGuides((rs) => [added, ...rs.filter((r) => r.id !== added.id)])
     setSelectedId(added.id)
   }
 
   // A finding's (or note's) line numbers only hold while its hunk is unchanged.
   const hunkIds = new Set(files.flatMap((f) => f.analysis.hunks.map((h) => h.id)))
-  const findings = record?.review.findings.filter((f) => hunkIds.has(f.hunk_id)) ?? []
+  const findings = record?.guide.findings.filter((f) => hunkIds.has(f.hunk_id)) ?? []
   // Accepted findings show as the note or thread they became.
   const shownFindings = findings.filter((f) => {
     const status = findingStatus(notes, f)
@@ -123,8 +123,8 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
   const generate =
     (basedOn?: number): GenerateAction["run"] =>
     (job, onProgress) =>
-      api.generateReview(owner, repo, number, { ...job, based_on: basedOn }, (progress) => {
-        if (progress.type === "done") addReview(progress.record)
+      api.generateGuide(owner, repo, number, { ...job, based_on: basedOn }, (progress) => {
+        if (progress.type === "done") addGuide(progress.record)
         onProgress(progress)
       })
   // GitHub comments need the diff on screen to be the pull request's current one.
@@ -133,7 +133,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
   function annotationsFor(file: AnalyzedFile): DiffLineAnnotation<Annotated>[] {
     const wrap = (note: Note): Annotated => ({ note })
     return [
-      ...hunkNoteAnnotations(file, record?.review).map((a) => ({ ...a, metadata: wrap({ kind: "note", note: a.metadata }) })),
+      ...hunkNoteAnnotations(file, record?.guide).map((a) => ({ ...a, metadata: wrap({ kind: "note", note: a.metadata }) })),
       ...findingAnnotations(shownFindings, file.filename).map((a) => ({
         ...a,
         metadata: wrap({ kind: "finding", finding: a.metadata }),
@@ -268,20 +268,20 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
     }
   }
 
-  const layout = reviewLayout(record?.review ?? null, files)
-  const hasMine = reviews.some((r) => r.current && r.trust === "mine")
-  const updateFrom = updatableReview(reviews)
-  // Your review of the latest commit is still good; generating again only makes
+  const layout = guideLayout(record?.guide ?? null, files)
+  const hasMine = guides.some((r) => r.current && r.trust === "mine")
+  const updateFrom = updatableGuide(guides)
+  // Your guide to the latest commit is still good; generating again only makes
   // sense once new commits make it stale.
   const actions: GenerateAction[] = []
   if (!hasMine) {
-    const stale = reviews.some((r) => r.trust === "mine")
-    actions.push({ label: stale ? "Regenerate review" : "Generate review", run: generate() })
+    const stale = guides.some((r) => r.trust === "mine")
+    actions.push({ label: stale ? "Regenerate guide" : "Generate guide", run: generate() })
   }
   if (updateFrom) {
     actions.push({
-      label: `Update ${updateFrom.trust === "mine" ? "your" : `@${updateFrom.requested_by.login}'s`} review of ${shortSha(updateFrom.head_sha)}`,
-      title: "Keeps findings and notes on unchanged hunks and reviews only what's new",
+      label: `Update ${updateFrom.trust === "mine" ? "your" : `@${updateFrom.requested_by.login}'s`} guide to ${shortSha(updateFrom.head_sha)}`,
+      title: "Keeps findings and notes on unchanged hunks and covers only what's new",
       secondary: true,
       run: generate(updateFrom.id),
     })
@@ -292,18 +292,18 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
       aside={
         <>
           {actions.length > 0 && <GenerateControls actions={actions} />}
-          {!hasMine && <AgentReviewHint pullUrl={pull.html_url} />}
+          {!hasMine && <AgentGuideHint pullUrl={pull.html_url} />}
           <AgentPanel owner={owner} repo={repo} pull={pull} files={files} state={notes} threads={loaded?.threads ?? []} />
-          {record && <ReviewContents review={record.review} layout={layout} />}
+          {record && <GuideContents guide={record.guide} layout={layout} />}
           {record && <FindingList findings={findings} statusOf={(f) => findingStatus(notes, f)} empty="No findings." />}
-          {reviews.length > 1 && (
-            <ReviewList reviews={reviews} selectedId={record?.id ?? null} onSelect={(r) => setSelectedId(r.id)} />
+          {guides.length > 1 && (
+            <GuideList guides={guides} selectedId={record?.id ?? null} onSelect={(r) => setSelectedId(r.id)} />
           )}
         </>
       }
     >
       {offer && (
-        <ReviewOffer
+        <GuideOffer
           record={offer}
           files={files}
           onUse={() => setSelectedId(offer.id)}
@@ -311,7 +311,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
         />
       )}
       {record && (
-        <ReviewSummary
+        <GuideSummary
           record={record}
           files={files}
           baseUrl={pull.html_url}
@@ -323,8 +323,8 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
           Comment on any line with the + beside it: on GitHub, or as a private note for your coding agent.
         </p>
       )}
-      <ReviewDiff
-        review={record?.review ?? null}
+      <GuideDiff
+        guide={record?.guide ?? null}
         layout={layout}
         baseUrl={pull.html_url}
         annotationsFor={annotationsFor}
@@ -336,4 +336,4 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
   )
 }
 
-const trustRank = (r: ReviewRecord) => ({ mine: 0, trusted: 1, other: 2 })[r.trust]
+const trustRank = (r: GuideRecord) => ({ mine: 0, trusted: 1, other: 2 })[r.trust]

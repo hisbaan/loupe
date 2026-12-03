@@ -6,7 +6,7 @@
 // - the SVG is shown through an <img>, never inserted into the page. An SVG
 //   loaded as an image can't run scripts or fetch anything, so even a pele
 //   escaping bug can't reach the page.
-// pele is only loaded when a review has a diagram.
+// pele is only loaded when a guide has a diagram.
 
 type Pele = typeof import("pele/core")
 

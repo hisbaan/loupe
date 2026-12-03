@@ -1,20 +1,20 @@
 import { ProvenanceBadges } from "@/components/provenance-badges"
-import { shortSha } from "@/lib/reviews"
+import { shortSha } from "@/lib/guides"
 import { cn, timeAgo } from "@/lib/utils"
-import type { ReviewRecord } from "@/lib/types"
+import type { GuideRecord } from "@/lib/types"
 
-type ReviewListProps = {
-  reviews: ReviewRecord[]
+type GuideListProps = {
+  guides: GuideRecord[]
   selectedId: number | null
-  onSelect: (record: ReviewRecord) => void
+  onSelect: (record: GuideRecord) => void
 }
 
-/** Every cached review of this pull request, to switch between them. */
-export function ReviewList({ reviews, selectedId, onSelect }: ReviewListProps) {
+/** Every cached guide to this pull request, to switch between them. */
+export function GuideList({ guides, selectedId, onSelect }: GuideListProps) {
   return (
     <div className="flex flex-col gap-1">
-      <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">Reviews</h2>
-      {reviews.map((r) => (
+      <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">Guides</h2>
+      {guides.map((r) => (
         <button
           key={r.id}
           type="button"
