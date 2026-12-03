@@ -12,7 +12,7 @@ mod lockfile;
 mod paths;
 mod whitespace;
 
-use loupe_protocol::{hunk::hunk_id, guide::HunkKind};
+use loupe_protocol::{guide::HunkKind, hunk::hunk_id};
 use serde::Serialize;
 
 use self::{
@@ -81,6 +81,59 @@ pub fn analyze(file: FileInput<'_>) -> FileAnalysis {
         collapsible: !hunks.is_empty() && hunks.iter().all(|h| h.collapsible),
         hunks,
     }
+}
+
+impl FileAnalysis {
+    /// Whether [`Self::recheck_with_head`] might find more import-only hunks:
+    /// some hunk could sit inside an import block opened above what the patch
+    /// shows (GitHub's three lines of context rarely reach a long import list's
+    /// opening line).
+    pub fn wants_head(&self, path: &str) -> bool {
+        self.hunks.iter().any(|h| maybe_inside_imports(path, h))
+    }
+
+    /// Re-checks hunks that may be inside an import block against `head`, the
+    /// whole file at the pull request's head commit. A hunk is collapsed only
+    /// if the file matches the patch where the hunk is and the block's opening
+    /// line is found in the unchanged lines above it.
+    pub fn recheck_with_head(&mut self, path: &str, head: &str) {
+        let head: Vec<&str> = head.lines().collect();
+        // Start of the lines since the previous hunk, unchanged on both sides.
+        let mut unchanged_from = 0;
+        for h in &mut self.hunks {
+            let start = (h.new_start as usize).saturating_sub(1);
+            let end = start + h.new_lines as usize;
+            let imports = maybe_inside_imports(path, h)
+                && h.new_lines > 0
+                && start >= unchanged_from
+                && end <= head.len()
+                && parse_hunks(&h.text).first().is_some_and(|hunk| {
+                    let new_side = hunk
+                        .lines
+                        .iter()
+                        .filter(|l| !matches!(l, Line::Removed(_)))
+                        .map(|l| l.text());
+                    new_side.eq(head[start..end].iter().copied())
+                        && imports::only_imports_in_file(path, hunk, &head[unchanged_from..start])
+                });
+            if imports {
+                h.kind = HunkKind::ImportOnly;
+                h.collapsible = true;
+            }
+            unchanged_from = unchanged_from.max(end);
+        }
+        self.collapsible = !self.hunks.is_empty() && self.hunks.iter().all(|h| h.collapsible);
+    }
+}
+
+/// Classified as code, but only because the patch doesn't show enough of the
+/// file to tell (see [`FileAnalysis::wants_head`]).
+fn maybe_inside_imports(path: &str, h: &HunkAnalysis) -> bool {
+    !h.collapsible
+        && !matches!(h.kind, HunkKind::Lockfile | HunkKind::Generated | HunkKind::Vendored)
+        && parse_hunks(&h.text)
+            .first()
+            .is_some_and(|hunk| imports::may_be_inside_block(path, hunk))
 }
 
 fn analyze_hunk(path: &str, class: &PathClass, added_file: bool, hunk: Hunk<'_>) -> HunkAnalysis {
@@ -298,6 +351,34 @@ mod tests {
         );
         assert_eq!(a.kind, Some(HunkKind::Test));
         assert_eq!(a.hunks[0].kind, HunkKind::Test);
+        assert!(!a.hunks[0].collapsible);
+    }
+
+    #[test]
+    fn import_block_opened_above_the_patch_collapses_with_the_file() {
+        let patch = "@@ -3,3 +3,4 @@\n   a,\n   b,\n+  c,\n   d,\n@@ -20,2 +21,2 @@\n f()\n-g()\n+h()\n";
+        let mut head = vec!["// x", "import {", "  a,", "  b,", "  c,", "  d,", "} from \"y\""];
+        head.extend(std::iter::repeat_n("", 13));
+        head.extend(["f()", "h()"]);
+        let head = head.join("\n");
+
+        let mut a = file("src/a.ts", "modified", patch);
+        assert!(!a.hunks[0].collapsible);
+        assert!(a.wants_head("src/a.ts"));
+        a.recheck_with_head("src/a.ts", &head);
+        assert_eq!(a.hunks[0].kind, HunkKind::ImportOnly);
+        assert!(a.hunks[0].collapsible);
+        assert!(!a.hunks[1].collapsible);
+        assert!(!a.collapsible);
+    }
+
+    #[test]
+    fn import_block_recheck_needs_the_file_to_match_the_patch() {
+        let patch = "@@ -3,3 +3,4 @@\n   a,\n   b,\n+  c,\n   d,\n";
+        let mut a = file("src/a.ts", "modified", patch);
+        a.recheck_with_head("src/a.ts", "// x\nimport {\n  a,\n  b,\n  other,\n  d,\n} from \"y\"");
+        assert!(!a.hunks[0].collapsible);
+        a.recheck_with_head("src/a.ts", "// x\nconst o = {\n  a,\n  b,\n  c,\n  d,\n}");
         assert!(!a.hunks[0].collapsible);
     }
 }

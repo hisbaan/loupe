@@ -187,16 +187,19 @@ fn import_flags(lang: &Lang, lines: &[&str]) -> Vec<bool> {
 }
 
 pub fn only_imports(path: &str, hunk: &Hunk<'_>) -> bool {
-    let Some(lang) = lang_for(path) else {
-        return false;
-    };
+    lang_for(path).is_some_and(|lang| imports_after(lang, hunk, &[]))
+}
 
+/// Whether every changed line is an import, reading `before` (lines just
+/// above the hunk, the same on both sides) as context.
+fn imports_after(lang: &Lang, hunk: &Hunk<'_>, before: &[&str]) -> bool {
     // (line, is this side's change) for each side.
     let side = |keep: fn(&Line<'_>) -> Option<bool>| -> (Vec<&str>, Vec<bool>) {
-        hunk.lines
+        let lines = hunk
+            .lines
             .iter()
-            .filter_map(|l| keep(l).map(|changed| (l.text(), changed)))
-            .unzip()
+            .filter_map(|l| keep(l).map(|changed| (l.text(), changed)));
+        before.iter().map(|l| (*l, false)).chain(lines).unzip()
     };
     let old = side(|l| match l {
         Line::Context(_) => Some(false),
@@ -225,6 +228,53 @@ pub fn only_imports(path: &str, hunk: &Hunk<'_>) -> bool {
     any_import
 }
 
+/// Whether a hunk that isn't import-only on its own would be if it sat inside
+/// an import block opened above it: every changed line looks like the middle
+/// or end of a block. Only then is the file worth reading
+/// ([`only_imports_in_file`]).
+pub fn may_be_inside_block(path: &str, hunk: &Hunk<'_>) -> bool {
+    let Some(lang) = lang_for(path) else {
+        return false;
+    };
+    let changed: Vec<&str> = hunk
+        .lines
+        .iter()
+        .filter(|l| l.is_change())
+        .map(|l| l.text().trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    !changed.is_empty()
+        && changed.iter().all(|line| {
+            lang.blocks
+                .iter()
+                .any(|b| b.inner.is_match(line) || b.closer.is_match(line))
+        })
+}
+
+/// Lines above a hunk searched for its import block's opener.
+const MAX_BLOCK_LINES: usize = 500;
+
+/// Like [`only_imports`], but with `before`, the lines of the file above the
+/// hunk, to find an import block the hunk starts inside. The caller must make
+/// sure `before` is the same on both sides of the hunk.
+pub fn only_imports_in_file(path: &str, hunk: &Hunk<'_>, before: &[&str]) -> bool {
+    let Some(lang) = lang_for(path) else {
+        return false;
+    };
+    // Walk up through what a block may contain until its opener. Anything
+    // else means the hunk isn't inside an import block.
+    for (i, raw) in before.iter().enumerate().rev().take(MAX_BLOCK_LINES) {
+        let line = raw.trim();
+        if lang.blocks.iter().any(|b| b.opener.is_match(line)) {
+            return imports_after(lang, hunk, &before[i..]);
+        }
+        if !line.is_empty() && !lang.blocks.iter().any(|b| b.inner.is_match(line)) {
+            return false;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +300,51 @@ mod tests {
     #[test]
     fn rust_block_without_visible_opener_is_code() {
         assert!(!check("a.rs", "@@ -3,2 +3,3 @@\n     a,\n+    b,\n };\n"));
+    }
+
+    #[test]
+    fn block_opened_above_the_hunk() {
+        let path = "a.ts";
+        let patch = "@@ -11,6 +11,7 @@\n   type A,\n   B,\n   C,\n+  D,\n   E,\n   F,\n   type G,\n";
+        let hunk = &parse_hunks(patch)[0];
+        assert!(!only_imports(path, hunk));
+        assert!(may_be_inside_block(path, hunk));
+        let before = [
+            "// header",
+            "",
+            "import {",
+            "  x,",
+            "",
+            "  y,",
+            "  type Z,",
+            "  w,",
+            "  v,",
+            "  u,",
+        ];
+        assert!(only_imports_in_file(path, hunk, &before));
+    }
+
+    #[test]
+    fn block_opened_above_the_hunk_must_be_an_import() {
+        let path = "a.ts";
+        let patch = "@@ -3,2 +3,3 @@\n   a,\n+  b,\n   c,\n";
+        let hunk = &parse_hunks(patch)[0];
+        assert!(may_be_inside_block(path, hunk));
+        assert!(!only_imports_in_file(path, hunk, &["const o = {"]));
+        assert!(!only_imports_in_file(
+            path,
+            hunk,
+            &["import {", "  a", "} from \"x\"", "f(", "  z,"]
+        ));
+        assert!(!only_imports_in_file(path, hunk, &["  a,", "  b,"]));
+    }
+
+    #[test]
+    fn only_block_lines_may_be_inside_a_block() {
+        let hunk = &parse_hunks("@@ -3,2 +3,3 @@\n   a,\n+  b();\n   c,\n")[0];
+        assert!(!may_be_inside_block("a.ts", hunk));
+        let hunk = &parse_hunks("@@ -3,2 +3,3 @@\n   a,\n+  b,\n   c,\n")[0];
+        assert!(!may_be_inside_block("a.zig", hunk));
     }
 
     #[test]

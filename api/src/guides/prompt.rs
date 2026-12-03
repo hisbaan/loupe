@@ -260,6 +260,7 @@ pub(crate) mod tests {
             additions: 1,
             deletions: 1,
             patch: Some(patch.into()),
+            sha: None,
         };
         let analysis = prepass::analyze(FileInput {
             filename,

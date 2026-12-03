@@ -371,7 +371,7 @@ impl Job {
         }
         let toolbox = match use_tools {
             true => Some(tools::Toolbox::new(
-                Source::new(self.state.clone(), token, &pr).map_err(app_err)?,
+                Source::new(self.state.clone(), token, &pr.pull).map_err(app_err)?,
                 self.effort.budget(),
             )),
             false => None,

@@ -18,11 +18,14 @@ use crate::{
     error::{AppError, AppResult},
     github::{self, get_json},
     prepass::{self, FileAnalysis, FileInput},
+    source::{self, Reader, Source},
     state::AppState,
 };
 
 /// GitHub stops returning files after 3000 (30 pages of 100).
 const MAX_FILE_PAGES: u32 = 30;
+/// Files read in full to finish the pre-pass, per pull request.
+const MAX_HEAD_FILES: usize = 50;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -84,6 +87,9 @@ pub struct PullFile {
     pub deletions: u64,
     /// Absent for binary files and diffs GitHub considers too large.
     pub patch: Option<String>,
+    /// The file's blob at the head commit.
+    #[serde(default, skip_serializing)]
+    pub sha: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,7 +131,7 @@ pub async fn fetch_pull(
         }
     }
 
-    let files = files
+    let mut files: Vec<AnalyzedFile> = files
         .into_iter()
         .map(|file| {
             let analysis = prepass::analyze(FileInput {
@@ -136,8 +142,46 @@ pub async fn fetch_pull(
             AnalyzedFile { file, analysis }
         })
         .collect();
+    recheck_with_head(state, token, &pull, &mut files).await;
 
     Ok(PullResponse { pull, files, truncated })
+}
+
+/// Finishes the pre-pass where the patch alone isn't enough (a hunk inside an
+/// import block that opens above it) by reading those files at the head commit.
+/// Best effort: a file that can't be read just keeps its hunks as code.
+async fn recheck_with_head(state: &AppState, token: &str, pull: &Pull, files: &mut [AnalyzedFile]) {
+    let wanted: Vec<&mut AnalyzedFile> = files
+        .iter_mut()
+        .filter(|f| f.file.status != "removed" && f.file.sha.is_some() && f.analysis.wants_head(&f.file.filename))
+        .take(MAX_HEAD_FILES)
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let Ok(source) = Source::new(state.clone(), token.to_owned(), pull) else {
+        return;
+    };
+    let reads = wanted.into_iter().map(|f| {
+        let source = &source;
+        async move {
+            let entry = source::Entry {
+                path: f.file.filename.clone(),
+                sha: f.file.sha.clone().unwrap_or_default(),
+                size: 0,
+            };
+            match source.blob(&entry).await {
+                Ok(content) if content.len() as u64 <= source::MAX_BLOB_BYTES => {
+                    if let Ok(text) = std::str::from_utf8(&content) {
+                        f.analysis.recheck_with_head(&f.file.filename, text);
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => tracing::warn!("reading {} for the pre-pass: {err}", f.file.filename),
+            }
+        }
+    });
+    futures_util::future::join_all(reads).await;
 }
 
 /// Fetches just the pull request, without its files. Like [`fetch_pull`], a

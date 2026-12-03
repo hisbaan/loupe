@@ -1,5 +1,5 @@
 //! Read-only access to a pull request's repository at its base and head
-//! commits, for the guide tools. Everything goes through the GitHub API with
+//! commits, for the guide tools and the pre-pass. Everything goes through the GitHub API with
 //! the job user's token; nothing is cloned. Trees and blobs are addressed by
 //! SHA, so they're cached in SQLite indefinitely (pruned only for space).
 //!
@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 use crate::{
     error::{AppError, AppResult},
     github,
-    pulls::PullResponse,
+    pulls::Pull,
     state::AppState,
 };
 
@@ -104,11 +104,10 @@ pub struct Source {
 }
 
 impl Source {
-    /// `pr` must have been fetched with `token`. That fetch is the access check
-    /// that makes the shared cache safe to read for this user.
-    pub fn new(state: AppState, token: String, pr: &PullResponse) -> AppResult<Self> {
-        let repo = pr
-            .pull
+    /// `pull` must have been fetched with `token`. That fetch is the access
+    /// check that makes the shared cache safe to read for this user.
+    pub fn new(state: AppState, token: String, pull: &Pull) -> AppResult<Self> {
+        let repo = pull
             .base
             .repo
             .as_ref()
@@ -119,8 +118,8 @@ impl Source {
             // The base repository also holds the head commit, even for forks.
             full_name: repo.full_name.clone(),
             repo_id: repo.id,
-            base_sha: pr.pull.base.sha.clone(),
-            head_sha: pr.pull.head.sha.clone(),
+            base_sha: pull.base.sha.clone(),
+            head_sha: pull.head.sha.clone(),
             trees: Mutex::new([None, None]),
         })
     }
