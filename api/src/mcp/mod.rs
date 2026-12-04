@@ -1,11 +1,13 @@
-//! An MCP server (Streamable HTTP, stateless, JSON responses only) that lets the
-//! user's own coding agent write a guide to a pull request with its own model
-//! and tools: `start_guide` hands it Loupe's prompt and input, `submit_guide`
-//! takes the JSON back. See `guides/agent.rs`.
+//! An MCP server (Streamable HTTP, stateless, JSON responses only) for the
+//! user's own coding agent. It can write a guide to a pull request with its own
+//! model and tools: `start_guide` hands it Loupe's prompt and input,
+//! `submit_guide` takes the JSON back (see `guides/agent.rs`). And it can read
+//! the user's agent notes on a pull request with `read_notes` (`notes/`).
 //!
 //! Authenticated with an agent token (`tokens.rs`), which acts as its user here
 //! and nowhere else. The tools only read the pull request (with the user's own
-//! GitHub token) and store the user's own guide; they never write to GitHub.
+//! GitHub token), store the user's own guide and record that notes were handed
+//! off; they never write to GitHub.
 
 mod tokens;
 
@@ -19,7 +21,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use crate::{auth::CurrentUser, error::AppError, guides::agent, state::AppState};
+use crate::{auth::CurrentUser, error::AppError, guides::agent, notes, state::AppState};
 
 /// Newest first; the first is offered when a client asks for one we don't know.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -27,7 +29,8 @@ const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"];
 const SERVER_INSTRUCTIONS: &str = "Loupe helps people review GitHub pull requests with a guide: what the change does, \
 what deserves attention and in what order, and the problems found in it. To write a guide for the user, call \
 start_guide with the pull request, read every page of the input it returns (read_guide_input), write the guide \
-following those instructions, and send it with submit_guide. The user reads the guide in Loupe.";
+following those instructions, and send it with submit_guide. The user reads the guide in Loupe. The user can also \
+leave notes for you on a pull request's lines in Loupe: to work on them, call read_notes with the pull request.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -184,6 +187,41 @@ fn tool_definitions() -> Value {
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }
+        },
+        {
+            "name": "read_notes",
+            "title": "Read the user's Loupe notes",
+            "description": "Returns the notes the user left for you on a pull request's lines in Loupe, and its \
+                unresolved GitHub review threads, as markdown pinned to the pull request's head commit, with the \
+                code each one is about. Address them in the code. Loupe records that you were given them, so after \
+                you push, the user can see which ones your changes touched.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pull_request": {
+                        "type": "string",
+                        "description": "The pull request's GitHub URL (https://github.com/owner/repo/pull/123), its \
+                            Loupe URL, or owner/repo#123."
+                    },
+                    "include_threads": {
+                        "type": "boolean",
+                        "description": "Include unresolved review threads from GitHub. Defaults to true."
+                    },
+                    "page": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Long notes come in pages; defaults to 1."
+                    }
+                },
+                "required": ["pull_request"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": true
+            }
         }
     ])
 }
@@ -209,6 +247,53 @@ async fn call_tool(state: &AppState, user: &CurrentUser, name: &str, arguments: 
             let guide = arguments.get("guide").ok_or("Missing the guide argument.")?;
             agent::submit(state, user, string("guide_id")?, string("model")?, guide).await
         }
+        "read_notes" => {
+            let include_threads = arguments
+                .get("include_threads")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let page = arguments.get("page").and_then(Value::as_u64).unwrap_or(1) as usize;
+            read_notes(state, user, string("pull_request")?, include_threads, page).await
+        }
         _ => Err(format!("Unknown tool {name}.")),
     }
+}
+
+async fn read_notes(
+    state: &AppState,
+    user: &CurrentUser,
+    pull_request: &str,
+    include_threads: bool,
+    page: usize,
+) -> Result<String, String> {
+    let (owner, repo, number) = agent::parse_pull_request(pull_request).ok_or(
+        "Give the pull request as a GitHub URL (https://github.com/owner/repo/pull/123) or as owner/repo#123.",
+    )?;
+    let markdown = notes::for_agent(state, user, &owner, &repo, number, include_threads, None)
+        .await
+        .map_err(|err| match err {
+            AppError::Internal(_) => {
+                tracing::error!("reading notes for an agent: {err:#}");
+                "Something went wrong".to_owned()
+            }
+            other => other.to_string(),
+        })?;
+    let pages = agent::paginate(&markdown);
+    let total = pages.len();
+    if page == 0 || page > total {
+        return Err(format!("Pages run from 1 to {total}."));
+    }
+    if total == 1 {
+        return Ok(markdown);
+    }
+    let mut out = format!("Page {page} of {total}.");
+    if page < total {
+        out.push_str(&format!(
+            " Read every page (read_notes with page {}) before starting.",
+            page + 1
+        ));
+    }
+    out.push_str("\n\n");
+    out.push_str(&pages[page - 1]);
+    Ok(out)
 }

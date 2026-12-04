@@ -1,7 +1,9 @@
 //! Agent notes: your private comments on a pull request's lines, handed to your
-//! coding agent as markdown (the export happens in the browser). Also what you
-//! decided about a guide's findings. Every query is scoped to the requesting
-//! user; nothing here reaches GitHub.
+//! coding agent as markdown (`export.rs`), copied from the browser or read by
+//! the agent over MCP. Also what you decided about a guide's findings. Every
+//! query is scoped to the requesting user; nothing here reaches GitHub.
+
+mod export;
 
 use axum::{
     Json, Router,
@@ -13,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::CurrentUser,
+    discussion,
     error::{AppError, AppResult},
     github, pulls,
     state::AppState,
@@ -229,31 +232,92 @@ async fn remove(user: CurrentUser, State(state): State<AppState>, Path(id): Path
 
 #[derive(Deserialize)]
 struct HandOff {
-    /// The head commit the export was made from.
+    /// The head commit on screen.
     head_sha: String,
+    /// Add the pull request's unresolved review threads from GitHub.
+    include_threads: bool,
 }
 
-/// Records that your open notes on this pull request went to your agent, so
-/// the page can tell you which ones the agent's next push touched.
+#[derive(Serialize)]
+struct HandedOff {
+    markdown: String,
+}
+
+/// "Copy for agent": your open notes as markdown, for the commit on screen.
 async fn hand_off(
     user: CurrentUser,
     State(state): State<AppState>,
     Path((owner, repo, number)): Path<(String, String, u64)>,
     Json(request): Json<HandOff>,
-) -> AppResult<StatusCode> {
+) -> AppResult<Json<HandedOff>> {
     check_sha(&request.head_sha)?;
-    let repo_id = repo_id(&state, &user, &owner, &repo, number).await?;
-    sqlx::query(
-        "UPDATE agent_notes SET handed_off_sha = ?, handed_off_at = unixepoch()
-         WHERE user_id = ? AND repo_id = ? AND pr_number = ? AND resolved = 0",
+    let markdown = for_agent(
+        &state,
+        &user,
+        &owner,
+        &repo,
+        number,
+        request.include_threads,
+        Some(&request.head_sha),
     )
-    .bind(&request.head_sha)
+    .await?;
+    Ok(Json(HandedOff { markdown }))
+}
+
+/// Your open notes on a pull request (and, with `include_threads`, its
+/// unresolved review threads) as markdown for your coding agent, at the head
+/// commit. With `expected_head`, refuses if the pull request has moved since.
+///
+/// Records the hand-off on the notes, so the page can tell you which ones the
+/// agent's next push touched.
+pub async fn for_agent(
+    state: &AppState,
+    user: &CurrentUser,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    include_threads: bool,
+    expected_head: Option<&str>,
+) -> AppResult<String> {
+    let token = github::user_token(state, user.id).await?;
+    let pr = pulls::fetch_pull(state, &token, owner, repo, number).await?;
+    let head_sha = &pr.pull.head.sha;
+    if expected_head.is_some_and(|sha| sha != head_sha) {
+        return Err(AppError::Conflict(
+            "This pull request has new commits since you loaded it. Reload to see them; your notes are kept.".into(),
+        ));
+    }
+    let repo_id = pr.pull.repo_id()?;
+    let notes: Vec<Note> = sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM agent_notes WHERE user_id = ? AND repo_id = ? AND pr_number = ? AND resolved = 0
+          ORDER BY created_at, id"
+    ))
     .bind(user.id)
     .bind(repo_id)
     .bind(number as i64)
-    .execute(&state.db)
+    .fetch_all(&state.db)
     .await?;
-    Ok(StatusCode::NO_CONTENT)
+    let threads = match include_threads {
+        true => Some(discussion::unresolved_threads(state, &token, owner, repo, number).await?),
+        false => None,
+    };
+    let markdown = export::markdown(owner, repo, &pr, &notes, threads.as_ref());
+
+    if !notes.is_empty() {
+        sqlx::query(
+            "UPDATE agent_notes SET handed_off_sha = ?, handed_off_at = unixepoch()
+             WHERE user_id = ? AND repo_id = ? AND pr_number = ? AND resolved = 0",
+        )
+        .bind(head_sha)
+        .bind(user.id)
+        .bind(repo_id)
+        .bind(number as i64)
+        .execute(&state.db)
+        .await?;
+    }
+    Ok(markdown)
 }
 
 #[derive(Deserialize)]

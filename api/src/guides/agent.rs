@@ -112,7 +112,7 @@ impl Pending {
 }
 
 /// `owner/repo#123`, or a GitHub or Loupe URL of a pull request.
-fn parse_pull_request(reference: &str) -> Option<(String, String, u64)> {
+pub(crate) fn parse_pull_request(reference: &str) -> Option<(String, String, u64)> {
     static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:^|/)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/pulls?/|#)(\d+)").expect("valid regex")
     });
@@ -123,7 +123,7 @@ fn parse_pull_request(reference: &str) -> Option<(String, String, u64)> {
 }
 
 /// Splits text into pages of at most [`PAGE_CHARS`], at line ends where possible.
-fn paginate(text: &str) -> Vec<String> {
+pub(crate) fn paginate(text: &str) -> Vec<String> {
     let mut pages = Vec::new();
     let mut rest = text;
     while rest.len() > PAGE_CHARS {

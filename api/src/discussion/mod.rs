@@ -281,6 +281,109 @@ async fn get_discussion(
     }))
 }
 
+/// An unresolved review thread, as handed to the user's coding agent
+/// (`notes::export`).
+pub struct OpenThread {
+    pub path: String,
+    /// The line in the current diff; `None` when the thread is outdated.
+    pub line: Option<u32>,
+    pub start_line: Option<u32>,
+    pub original_line: Option<u32>,
+    /// On the base side of the diff (`LEFT`).
+    pub old_side: bool,
+    pub outdated: bool,
+    /// Author login (`None` for deleted accounts) and body, oldest first.
+    pub comments: Vec<(Option<String>, String)>,
+    /// Comments beyond those fetched.
+    pub more_comments: usize,
+}
+
+pub struct OpenThreads {
+    pub threads: Vec<OpenThread>,
+    /// GitHub has more threads than Loupe read, resolved or not.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadsNode {
+    review_threads: Connection<ThreadNode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadNode {
+    path: String,
+    line: Option<u32>,
+    start_line: Option<u32>,
+    original_line: Option<u32>,
+    diff_side: String,
+    is_resolved: bool,
+    is_outdated: bool,
+    comments: Connection<ThreadComment>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ThreadComment {
+    body: String,
+    author: Option<Login>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Login {
+    login: String,
+}
+
+const THREADS_QUERY: &str = r#"
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) {
+        totalCount
+        nodes {
+          path line startLine originalLine diffSide isResolved isOutdated
+          comments(first: 50) { totalCount nodes { body author { login } } }
+        }
+      }
+    }
+  }
+}"#;
+
+/// The pull request's unresolved review threads, read with the user's token.
+pub async fn unresolved_threads(
+    state: &AppState,
+    token: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> AppResult<OpenThreads> {
+    check_names(owner, repo)?;
+    let pull: ThreadsNode = fetch(state, token, THREADS_QUERY, owner, repo, number).await?;
+    let truncated = pull.review_threads.total_count > pull.review_threads.nodes.len();
+    let threads = pull
+        .review_threads
+        .nodes
+        .into_iter()
+        .filter(|t| !t.is_resolved)
+        .map(|t| OpenThread {
+            path: t.path,
+            line: t.line,
+            start_line: t.start_line,
+            original_line: t.original_line,
+            old_side: t.diff_side == "LEFT",
+            outdated: t.is_outdated,
+            more_comments: t.comments.total_count.saturating_sub(t.comments.nodes.len()),
+            comments: t
+                .comments
+                .nodes
+                .into_iter()
+                .map(|c| (c.author.map(|a| a.login), c.body))
+                .collect(),
+        })
+        .collect();
+    Ok(OpenThreads { threads, truncated })
+}
+
 /// What a write needs to know about the pull request.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
