@@ -1,11 +1,11 @@
 import { useState } from "react"
 import { LockIcon } from "@/components/agent-note"
+import { Link } from "@/components/link"
 import { errorMessage, ghostButtonClass, secondaryButtonClass } from "@/components/ui"
-import { exportMarkdown, isPlaced, type AgentNotesState } from "@/lib/notes"
+import { isPlaced, type AgentNotesState } from "@/lib/notes"
 import type { AnalyzedFile, Pull, ReviewThread } from "@/lib/types"
 
 type AgentPanelProps = {
-  owner: string
   repo: string
   pull: Pull
   files: AnalyzedFile[]
@@ -19,7 +19,7 @@ type AgentPanelProps = {
  * coding agent as markdown, and after it pushes, lists the notes whose lines
  * changed so you can check and resolve them.
  */
-export function AgentPanel({ owner, repo, pull, files, state, threads }: AgentPanelProps) {
+export function AgentPanel({ repo, pull, files, state, threads }: AgentPanelProps) {
   const [includeThreads, setIncludeThreads] = useState(true)
   const [message, setMessage] = useState<string | null>(null)
   const hunkIds = new Set(files.flatMap((f) => f.analysis.hunks.map((h) => h.id)))
@@ -30,20 +30,44 @@ export function AgentPanel({ owner, repo, pull, files, state, threads }: AgentPa
   const exported = { notes: open, threads: includeThreads ? unresolved : [] }
   const total = exported.notes.length + exported.threads.length
 
-  const markdown = () => exportMarkdown({ owner, repo, pull, files, ...exported })
-
-  async function handOff(deliver: () => Promise<void> | void, done: string) {
-    try {
-      await deliver()
-    } catch (err) {
-      return setMessage(errorMessage(err))
-    }
-    const failed = open.length > 0 ? await state.handOff(pull.head.sha) : null
-    setMessage(failed ? `${done}, but couldn't record the hand-off: ${failed}` : done)
+  /** Built by the server, which also records the hand-off. */
+  async function markdown(): Promise<string> {
+    const result = await state.handOff(pull.head.sha, exported.threads.length > 0)
+    if (!result.ok) throw new Error(result.error)
+    return result.data.markdown
   }
 
-  function download() {
-    const url = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown" }))
+  async function handOff(deliver: () => Promise<void>, done: string) {
+    setMessage(null)
+    try {
+      await deliver()
+      setMessage(done)
+    } catch (err) {
+      setMessage(errorMessage(err))
+    }
+  }
+
+  async function copy() {
+    const text = markdown()
+    // Handing the clipboard a promise keeps the click's permission to write
+    // while the markdown loads (Safari refuses a write after an await).
+    const write =
+      typeof ClipboardItem === "undefined"
+        ? text.then((t) => navigator.clipboard.writeText(t))
+        : navigator.clipboard.write([
+            new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) }),
+          ])
+    try {
+      await text
+    } catch (err) {
+      write.catch(() => {})
+      throw err
+    }
+    await write
+  }
+
+  async function download() {
+    const url = URL.createObjectURL(new Blob([await markdown()], { type: "text/markdown" }))
     const link = document.createElement("a")
     link.href = url
     link.download = `review-${repo}-${pull.number}-${pull.head.sha.slice(0, 7)}.md`
@@ -72,7 +96,7 @@ export function AgentPanel({ owner, repo, pull, files, state, threads }: AgentPa
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => handOff(() => navigator.clipboard.writeText(markdown()), "Copied")}
+            onClick={() => handOff(copy, "Copied")}
             className={secondaryButtonClass}
           >
             Copy for agent
@@ -83,6 +107,15 @@ export function AgentPanel({ owner, repo, pull, files, state, threads }: AgentPa
         </div>
       )}
       {message && <p className="text-xs text-neutral-500">{message}</p>}
+      {open.length > 0 && (
+        <p className="text-xs text-neutral-500">
+          Or ask a{" "}
+          <Link href="/settings" className="underline">
+            connected coding agent
+          </Link>{" "}
+          to read your notes on this pull request from Loupe.
+        </p>
+      )}
       {state.error && <p className="text-xs text-red-600">Couldn't load your notes: {state.error}</p>}
       {moved.length > 0 && (
         <div className="mt-1 flex flex-col gap-1">

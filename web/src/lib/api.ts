@@ -164,9 +164,15 @@ export const api = {
   updateNote: (id: number, change: { body?: string; resolved?: boolean }) =>
     request<AgentNote>(`/notes/${id}`, sendJson("PATCH", change)),
   deleteNote: (id: number) => request<void>(`/notes/${id}`, { method: "DELETE" }),
-  /** Marks your open notes as handed to your agent at this commit. */
-  handOffNotes: (owner: string, repo: string, number: number, headSha: string) =>
-    request<void>(`${pullPath(owner, repo, number)}/notes/hand-off`, postJson({ head_sha: headSha })),
+  /**
+   * Your open notes (and unresolved review threads) as markdown for your agent,
+   * at this commit; marks the notes as handed off. 409 if the pull request moved.
+   */
+  handOffNotes: (owner: string, repo: string, number: number, headSha: string, includeThreads: boolean) =>
+    request<{ markdown: string }>(
+      `${pullPath(owner, repo, number)}/notes/hand-off`,
+      postJson({ head_sha: headSha, include_threads: includeThreads }),
+    ),
   decideFinding: (owner: string, repo: string, number: number, findingKey: string, decision: FindingDecision | null) =>
     request<void>(`${pullPath(owner, repo, number)}/finding-decisions`, sendJson("PUT", { finding_key: findingKey, decision })),
 }

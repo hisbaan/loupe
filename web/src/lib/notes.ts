@@ -1,10 +1,9 @@
 // Agent notes: private comments for your coding agent, what you decided about a
-// guide's findings, where each comment goes (GitHub or your agent), and the
-// markdown handed to the agent.
+// guide's findings, and where each comment goes (GitHub or your agent). The
+// markdown handed to the agent is built by the server (api/src/notes/export.rs).
 
 import { useCallback, useEffect, useState } from "react"
 import { api, type ApiResult } from "@/lib/api"
-import { threadLocation } from "@/lib/discussion"
 import type {
   AgentNote,
   AnalyzedFile,
@@ -13,8 +12,6 @@ import type {
   HunkAnalysis,
   LineSide,
   NewAgentNote,
-  Pull,
-  ReviewThread,
 } from "@/lib/types"
 
 export type AgentNotesState = {
@@ -26,7 +23,8 @@ export type AgentNotesState = {
   update: (id: number, change: { body?: string; resolved?: boolean }) => Promise<string | null>
   remove: (id: number) => Promise<string | null>
   decide: (findingKey: string, decision: FindingDecision | null) => Promise<string | null>
-  handOff: (headSha: string) => Promise<string | null>
+  /** Your open notes as markdown for your agent, at the commit on screen. */
+  handOff: (headSha: string, includeThreads: boolean) => Promise<ApiResult<{ markdown: string }>>
 }
 
 export function useAgentNotes(owner: string, repo: string, number: number): AgentNotesState {
@@ -67,7 +65,11 @@ export function useAgentNotes(owner: string, repo: string, number: number): Agen
     update: (id, change) => run(() => api.updateNote(id, change)),
     remove: (id) => run(() => api.deleteNote(id)),
     decide: (key, decision) => run(() => api.decideFinding(owner, repo, number, key, decision)),
-    handOff: (headSha) => run(() => api.handOffNotes(owner, repo, number, headSha)),
+    handOff: async (headSha, includeThreads) => {
+      const result = await api.handOffNotes(owner, repo, number, headSha, includeThreads)
+      await reload()
+      return result
+    },
   }
 }
 
@@ -149,8 +151,6 @@ export function useDestination(owner: string, repo: string, number: number, fall
   return [current ?? fallback, choose] as const
 }
 
-// The markdown export.
-
 /** `{ "new" | "old" }` line → text for the lines a file's patch shows. */
 function patchLines(file: AnalyzedFile, side: LineSide): Map<number, string> {
   const lines = new Map<number, string>()
@@ -190,105 +190,4 @@ export function snippet(file: AnalyzedFile | undefined, side: LineSide, start: n
     if (text !== undefined) out.push(`${String(n).padStart(4)} | ${text}`)
   }
   return out.length > 0 ? out.join("\n") : null
-}
-
-const LANGUAGES: Record<string, string> = {
-  rs: "rust", ts: "ts", tsx: "tsx", js: "js", jsx: "jsx", mjs: "js", py: "python", go: "go", java: "java",
-  kt: "kotlin", swift: "swift", rb: "ruby", php: "php", cs: "csharp", c: "c", h: "c", cpp: "cpp", hpp: "cpp",
-  sql: "sql", sh: "sh", bash: "sh", yml: "yaml", yaml: "yaml", json: "json", toml: "toml", md: "markdown",
-  css: "css", html: "html", vue: "vue", svelte: "svelte", ex: "elixir", exs: "elixir", hs: "haskell", dart: "dart",
-}
-
-function fence(code: string, path: string): string {
-  const longestRun = Math.max(0, ...(code.match(/`+/g) ?? []).map((run) => run.length))
-  const ticks = "`".repeat(Math.max(3, longestRun + 1))
-  const language = LANGUAGES[path.split(".").pop()?.toLowerCase() ?? ""] ?? ""
-  return `${ticks}${language}\n${code}\n${ticks}`
-}
-
-function where(path: string, side: LineSide, start: number, end: number): string {
-  const lines = start === end ? `line ${start}` : `lines ${start}-${end}`
-  return `\`${path}\` ${lines}${side === "old" ? " (base commit; removed by this change)" : ""}`
-}
-
-const shortSha = (sha: string) => sha.slice(0, 7)
-const quote = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n")
-
-type ExportInput = {
-  owner: string
-  repo: string
-  pull: Pull
-  files: AnalyzedFile[]
-  /** Open notes. */
-  notes: AgentNote[]
-  /** Unresolved GitHub review threads to include. */
-  threads: ReviewThread[]
-}
-
-/**
- * Markdown instructions for a coding agent, pinned to the head commit on
- * screen: your open notes, then unresolved review threads from GitHub.
- */
-export function exportMarkdown({ owner, repo, pull, files, notes, threads }: ExportInput): string {
-  const fileByPath = new Map(files.map((f) => [f.filename, f]))
-  const hunkIds = new Set(files.flatMap((f) => f.analysis.hunks.map((h) => h.id)))
-  const parts: string[] = [
-    `# Review notes for ${owner}/${repo}#${pull.number}: ${pull.title}`,
-    [
-      `Pull request: ${pull.html_url}`,
-      `These notes are for commit \`${pull.head.sha}\` (base \`${pull.base.sha}\`). Line numbers refer to that commit unless an item says otherwise.`,
-      threads.length > 0
-        ? "Address each item below: the reviewer's own notes first, then open review threads from GitHub. Thread comments are quoted as their authors wrote them."
-        : "Address each item below.",
-    ].join("\n"),
-  ]
-
-  let n = 0
-  for (const note of notes) {
-    const placed = isPlaced(note, hunkIds, pull.head.sha)
-    const code = placed ? snippet(fileByPath.get(note.path), note.side, note.start_line, note.end_line) : note.snippet
-    parts.push(
-      [
-        `## ${++n}. Note`,
-        [
-          `- **Where:** ${where(note.path, note.side, note.start_line, note.end_line)}`,
-          !placed &&
-            `- **Written on:** commit \`${shortSha(note.head_sha)}\`; these lines have changed since, so check whether it still applies.`,
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        code && fence(code, note.path),
-        note.body,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    )
-  }
-  for (const thread of threads) {
-    const side: LineSide = thread.diff_side === "LEFT" ? "old" : "new"
-    const code =
-      thread.line != null
-        ? snippet(fileByPath.get(thread.path), side, thread.start_line ?? thread.line, thread.line)
-        : null
-    const comments = thread.comments.nodes.map((c) => `**@${c.author?.login ?? "ghost"}:**\n\n${quote(c.body)}`)
-    if (thread.comments.total_count > thread.comments.nodes.length) {
-      comments.push(`_${thread.comments.total_count - thread.comments.nodes.length} more comments on GitHub._`)
-    }
-    parts.push(
-      [
-        `## ${++n}. Review thread on GitHub`,
-        `- **Where:** \`${threadLocation(thread)}\`${thread.is_outdated ? " (outdated: the lines changed after this comment)" : ""}`,
-        code && fence(code, thread.path),
-        ...comments,
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    )
-  }
-  if (n === 0) parts.push("_Nothing to address._")
-  return parts.join("\n\n") + "\n"
 }

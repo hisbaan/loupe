@@ -48,6 +48,8 @@ claude mcp add --transport http loupe https://your-domain/api/mcp --header "Auth
 
 Then ask the agent to "write a Loupe guide to https://github.com/owner/repo/pull/123". It reads Loupe's instructions and the diff, uses its own tools to read the repository, and submits the guide, which appears on the pull request's page in Loupe.
 
+The same connection lets the agent pick up the notes you leave for it on a pull request: ask it to "address my Loupe notes on https://github.com/owner/repo/pull/123" instead of copying them over.
+
 ## Development
 
 ```sh

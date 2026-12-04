@@ -293,7 +293,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
         <>
           {actions.length > 0 && <GenerateControls actions={actions} />}
           {!hasMine && <AgentGuideHint pullUrl={pull.html_url} />}
-          <AgentPanel owner={owner} repo={repo} pull={pull} files={files} state={notes} threads={loaded?.threads ?? []} />
+          <AgentPanel repo={repo} pull={pull} files={files} state={notes} threads={loaded?.threads ?? []} />
           {record && <GuideContents guide={record.guide} layout={layout} />}
           {record && <FindingList findings={findings} statusOf={(f) => findingStatus(notes, f)} empty="No findings." />}
           {guides.length > 1 && (

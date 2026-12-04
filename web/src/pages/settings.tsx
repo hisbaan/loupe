@@ -432,7 +432,8 @@ function AgentSection() {
         Your own coding agent (Claude Code, Codex, Cursor…) can write guides with its own model through Loupe's MCP
         server, with no inference credentials here. Add the server with a token, then ask it to "write a Loupe guide
         to &lt;pull request URL&gt;". Its guides are private to you until you share them, and then only people who
-        trust you see them.
+        trust you see them. It can also read the notes you leave for it on a pull request: ask it to "address my Loupe
+        notes on &lt;pull request URL&gt;".
       </p>
       {tokens && tokens.length > 0 && (
         <ul className="mb-3 divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
