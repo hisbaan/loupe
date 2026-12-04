@@ -113,10 +113,12 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
   // A finding's (or note's) line numbers only hold while its hunk is unchanged.
   const hunkIds = new Set(files.flatMap((f) => f.analysis.hunks.map((h) => h.id)))
   const findings = record?.guide.findings.filter((f) => hunkIds.has(f.hunk_id)) ?? []
-  // Accepted findings show as the note or thread they became.
+  // Accepted findings show as the note or thread they became, or as the draft
+  // they're becoming. By key: reloading guides (on focus) makes new objects.
+  const draftKey = draft?.finding ? findingKey(draft.finding) : null
   const shownFindings = findings.filter((f) => {
     const status = findingStatus(notes, f)
-    return (status === "pending" || status === "dismissed") && f !== draft?.finding
+    return (status === "pending" || status === "dismissed") && findingKey(f) !== draftKey
   })
   const placedNotes = notes.notes.filter((n) => isPlaced(n, hunkIds, pull.head.sha))
 
