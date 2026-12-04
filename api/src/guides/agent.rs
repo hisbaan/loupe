@@ -182,7 +182,9 @@ pub async fn start(state: &AppState, user: &CurrentUser, pull_request: &str) -> 
         )
     })?;
     if prompt.hunks.is_empty() {
-        return Err("Nothing to guide: every change is minor (imports, lockfiles, generated files and the like).".into());
+        return Err(
+            "Nothing to guide: every change is minor (imports, lockfiles, generated files and the like).".into(),
+        );
     }
 
     let id = hex::encode(rand::rng().random::<[u8; 8]>());

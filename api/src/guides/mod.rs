@@ -358,7 +358,9 @@ impl Job {
             )
         })?;
         if prompt.hunks.is_empty() {
-            return Err("Nothing to guide: every change is minor (imports, lockfiles, generated files and the like).".into());
+            return Err(
+                "Nothing to guide: every change is minor (imports, lockfiles, generated files and the like).".into(),
+            );
         }
 
         let use_tools = prompt.input.len() <= prompt::MAX_TOOL_INPUT_CHARS;
