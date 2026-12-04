@@ -53,7 +53,10 @@ export type HunkKind =
 // Mirrors api/src/prepass.
 export type HunkAnalysis = {
   id: string
+  /** May be made up: the server splits some of GitHub's hunks into parts. */
   header: string
+  /** The hunk's lines after its header, as `[start, end)` of the patch split after each newline. */
+  patch_lines: [number, number]
   old_start: number
   old_lines: number
   new_start: number

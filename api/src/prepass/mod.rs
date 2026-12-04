@@ -9,6 +9,7 @@
 pub mod hunks;
 mod imports;
 mod lockfile;
+mod parts;
 mod paths;
 mod whitespace;
 
@@ -30,15 +31,19 @@ pub struct FileInput<'a> {
 #[derive(Debug, Serialize)]
 pub struct HunkAnalysis {
     pub id: String,
-    /// The `@@ ... @@` line, so clients can check they split the patch the same way.
+    /// The `@@ ... @@` line. Made up for part of one of GitHub's hunks, so it
+    /// may not be in the patch.
     pub header: String,
+    /// Where the hunk's lines (after its header) are in the file's patch, split
+    /// after each newline: `[start, end)`. Clients cut the patch with these.
+    pub patch_lines: [usize; 2],
     pub old_start: u32,
     pub old_lines: u32,
     pub new_start: u32,
     pub new_lines: u32,
     pub kind: HunkKind,
     pub collapsible: bool,
-    /// The hunk as it appears in the patch, for building prompts.
+    /// The hunk's header and lines, for building prompts.
     #[serde(skip)]
     pub text: String,
     /// Why something that looks collapsible isn't, or anything else a reviewer
@@ -73,7 +78,12 @@ pub fn analyze(file: FileInput<'_>) -> FileAnalysis {
 
     let hunks: Vec<HunkAnalysis> = parse_hunks(patch)
         .into_iter()
-        .map(|hunk| analyze_hunk(file.filename, &class, added_file, hunk))
+        .flat_map(|hunk| {
+            // The hunk's body starts on the line after its header.
+            let offset = hunk.text.as_ptr() as usize - patch.as_ptr() as usize;
+            let first = patch[..offset].matches('\n').count() + 1;
+            analyze_parts(file.filename, &class, added_file, &hunk, first)
+        })
         .collect();
 
     FileAnalysis {
@@ -136,12 +146,67 @@ fn maybe_inside_imports(path: &str, h: &HunkAnalysis) -> bool {
             .is_some_and(|hunk| imports::may_be_inside_block(path, hunk))
 }
 
-fn analyze_hunk(path: &str, class: &PathClass, added_file: bool, hunk: Hunk<'_>) -> HunkAnalysis {
+/// One of GitHub's hunks, whose body starts at line `first` of the patch. If
+/// it isn't collapsible as a whole, it's split where unchanged lines separate
+/// its changes, and the parts that are collapsible on their own (an import
+/// change above some code) become hunks of their own. Consecutive parts that
+/// classify alike are joined again, so code stays in one hunk as GitHub had it.
+fn analyze_parts(path: &str, class: &PathClass, added_file: bool, hunk: &Hunk<'_>, first: usize) -> Vec<HunkAnalysis> {
+    let body: Vec<&str> = hunk.text.split_inclusive('\n').skip(1).collect();
+    let whole = analyze_hunk(path, class, added_file, hunk, [first, first + body.len()]);
+    // Lockfiles, vendored and generated files are judged per file, not per part.
+    if whole.collapsible
+        || matches!(
+            whole.kind,
+            HunkKind::Lockfile | HunkKind::Vendored | HunkKind::Generated
+        )
+    {
+        return vec![whole];
+    }
+    let groups = parts::groups(&body);
+    if groups.len() < 2 {
+        return vec![whole];
+    }
+
+    let classify = |lines: std::ops::Range<usize>| {
+        let part = parts::part(&body, hunk.old_start, hunk.new_start, lines);
+        let parsed = parse_hunks(&part.text).into_iter().next()?;
+        let kind = classify_hunk(path, class, added_file, &parsed, &mut Vec::new());
+        Some((part.lines, kind))
+    };
+    let Some(classified) = groups.into_iter().map(classify).collect::<Option<Vec<_>>>() else {
+        return vec![whole];
+    };
+    if !classified.iter().any(|(_, (_, collapsible))| *collapsible) {
+        return vec![whole];
+    }
+    let mut joined: Vec<(std::ops::Range<usize>, (HunkKind, bool))> = Vec::new();
+    for (lines, kind) in classified {
+        match joined.last_mut() {
+            Some((last, last_kind)) if *last_kind == kind => last.end = lines.end,
+            _ => joined.push((lines, kind)),
+        }
+    }
+
+    let analyzed: Option<Vec<HunkAnalysis>> = joined
+        .into_iter()
+        .map(|(lines, _)| {
+            let span = [first + lines.start, first + lines.end];
+            let part = parts::part(&body, hunk.old_start, hunk.new_start, lines);
+            let parsed = parse_hunks(&part.text).into_iter().next()?;
+            Some(analyze_hunk(path, class, added_file, &parsed, span))
+        })
+        .collect();
+    analyzed.unwrap_or_else(|| vec![whole])
+}
+
+fn analyze_hunk(path: &str, class: &PathClass, added_file: bool, hunk: &Hunk<'_>, span: [usize; 2]) -> HunkAnalysis {
     let mut notes = Vec::new();
-    let (kind, collapsible) = classify_hunk(path, class, added_file, &hunk, &mut notes);
+    let (kind, collapsible) = classify_hunk(path, class, added_file, hunk, &mut notes);
     HunkAnalysis {
         id: hunk_id(path, hunk.text),
         header: hunk.header.to_owned(),
+        patch_lines: span,
         old_start: hunk.old_start,
         old_lines: hunk.old_lines,
         new_start: hunk.new_start,
@@ -380,5 +445,57 @@ mod tests {
         assert!(!a.hunks[0].collapsible);
         a.recheck_with_head("src/a.ts", "// x\nconst o = {\n  a,\n  b,\n  c,\n  d,\n}");
         assert!(!a.hunks[0].collapsible);
+    }
+
+    #[test]
+    fn import_change_beside_code_becomes_its_own_hunk() {
+        let patch = concat!(
+            "@@ -12,12 +12,16 @@ import {\n",
+            "   SlackService,\n",
+            " } from \"@package/nestjs-utils\";\n",
+            " import { ResendGateway } from \"@package/resend\";\n",
+            "-import { InboundEmailStatus, SlackAlertType } from \"@package/schemas\";\n",
+            "+import {\n",
+            "+  INBOUND_EMAIL_PROD_DOMAINS,\n",
+            "+  InboundEmailStatus,\n",
+            "+  SlackAlertType,\n",
+            "+} from \"@package/schemas\";\n",
+            " import { Knex } from \"knex\";\n",
+            " \n",
+            " const INBOUND_EMAILS_TABLE = \"inbound_emails\";\n",
+            " \n",
+            "-const INBOUND_EMAIL_PROD_DOMAIN = \"invoices.example.com\";\n",
+            "+const ALL_INBOUND_EMAIL_DOMAINS: readonly string[] = [...INBOUND_EMAIL_PROD_DOMAINS];\n",
+            " \n",
+            " /**\n",
+            "  * Something.\n",
+        );
+        let a = file("src/a.ts", "modified", patch);
+        assert_eq!(a.hunks.len(), 2);
+        let (imports, code) = (&a.hunks[0], &a.hunks[1]);
+        assert_eq!(imports.kind, HunkKind::ImportOnly);
+        assert!(imports.collapsible);
+        assert_eq!(imports.header, "@@ -12,6 +12,10 @@");
+        assert_eq!(imports.patch_lines, [1, 12]);
+        assert_eq!(code.kind, HunkKind::Code);
+        assert!(!code.collapsible);
+        assert_eq!(code.header, "@@ -18,6 +22,6 @@");
+        assert_eq!(code.patch_lines, [12, 19]);
+        // The parts cover the hunk's lines exactly, with their own line numbers.
+        let lines: Vec<&str> = patch.split_inclusive('\n').collect();
+        for h in &a.hunks {
+            let body = lines[h.patch_lines[0]..h.patch_lines[1]].concat();
+            assert_eq!(h.text, format!("{}\n{body}", h.header));
+        }
+    }
+
+    #[test]
+    fn code_hunks_stay_whole() {
+        let patch = "@@ -1,9 +1,9 @@ fn f() {\n a\n-b\n+c\n d\n e\n f\n-g\n+h\n i\n";
+        let a = file("src/a.rs", "modified", patch);
+        assert_eq!(a.hunks.len(), 1);
+        assert_eq!(a.hunks[0].header, "@@ -1,9 +1,9 @@ fn f() {");
+        assert_eq!(a.hunks[0].text, patch);
+        assert_eq!(a.hunks[0].patch_lines, [1, 10]);
     }
 }

@@ -1,19 +1,5 @@
 import type { AnalyzedFile, HunkAnalysis, HunkKind, PullFile } from "@/lib/types"
 
-/** Splits GitHub's per-file patch into hunks, the same way api/src/prepass does. */
-export function splitHunks(patch: string): string[] {
-  const hunks: string[] = []
-  for (const line of patch.split(/(?<=\n)/)) {
-    if (line.startsWith("@@ ")) hunks.push(line)
-    else if (hunks.length > 0) hunks[hunks.length - 1] += line
-  }
-  return hunks
-}
-
-function headerOf(hunk: string): string {
-  return hunk.split("\n", 1)[0].replace(/\r$/, "")
-}
-
 /**
  * GitHub's per-file `patch` is just the hunks. Add git's file headers so
  * @pierre/diffs can tell which file (and language) it is and whether it was
@@ -39,13 +25,28 @@ export function toUnifiedPatch(file: PullFile, hunks?: string[]): string | null 
   return `${header.join("\n")}\n${body}`
 }
 
-/** The patch's hunks, or null if the client splits them differently from the server's analysis. */
+/**
+ * Each analysed hunk's text, cut from the patch where the server says its lines
+ * are (it splits some of GitHub's hunks into parts), or null if those places
+ * don't cover the patch exactly.
+ */
 export function alignedHunks(file: AnalyzedFile): string[] | null {
   if (file.patch == null) return null
-  const hunks = splitHunks(file.patch)
-  const analysis = file.analysis.hunks
-  const aligned = hunks.length === analysis.length && hunks.every((h, i) => headerOf(h) === analysis[i].header)
-  return aligned ? hunks : null
+  const lines = file.patch.split(/(?<=\n)/)
+  const headers = lines.filter((l) => l.startsWith("@@ ")).length
+  let covered = 0
+  let next = 0
+  const texts: string[] = []
+  for (const hunk of file.analysis.hunks) {
+    const [start, end] = hunk.patch_lines
+    if (start < next || end < start || end > lines.length) return null
+    const body = lines.slice(start, end)
+    if (body.some((l) => l.startsWith("@@ "))) return null
+    texts.push(`${hunk.header}\n${body.join("")}`)
+    covered += end - start
+    next = end
+  }
+  return covered + headers === lines.length ? texts : null
 }
 
 /** A file, or some of its hunks, shown as one card. */
