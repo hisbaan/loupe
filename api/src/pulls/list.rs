@@ -65,6 +65,8 @@ pub struct PullSummary {
     pub head_ref: String,
     /// The head branch is in a fork, so it can't be part of a stack.
     pub cross_repository: bool,
+    pub additions: u64,
+    pub deletions: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +163,8 @@ struct PullNode {
     base_ref_name: String,
     head_ref_name: String,
     is_cross_repository: bool,
+    additions: u64,
+    deletions: u64,
 }
 
 #[derive(Deserialize)]
@@ -263,6 +267,8 @@ fn summary(node: PullNode) -> PullSummary {
         base_ref: node.base_ref_name,
         head_ref: node.head_ref_name,
         cross_repository: node.is_cross_repository,
+        additions: node.additions,
+        deletions: node.deletions,
     }
 }
 
@@ -291,7 +297,8 @@ fn build_query(repos: &[(String, String)]) -> (String, Value) {
     let query = format!(
         "query({params}) {{\n{fields}}}\n\
          fragment pull on PullRequest {{ number title isDraft updatedAt url \
-         author {{ login avatarUrl }} repository {{ nameWithOwner }} baseRefName headRefName isCrossRepository }}"
+         author {{ login avatarUrl }} repository {{ nameWithOwner }} baseRefName headRefName isCrossRepository \
+         additions deletions }}"
     );
     (query, variables)
 }

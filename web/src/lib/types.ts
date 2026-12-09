@@ -107,6 +107,8 @@ export type PullSummary = {
   head_ref: string
   /** The head branch is in a fork, so it can't be part of a stack. */
   cross_repository: boolean
+  additions: number
+  deletions: number
 }
 
 export type PullListResponse = {

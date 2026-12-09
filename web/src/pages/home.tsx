@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { DiffStat } from "@/components/diff-stat"
 import { Layout } from "@/components/layout"
 import { Link } from "@/components/link"
 import { OpenPullDialog } from "@/components/open-pull-dialog"
@@ -317,7 +318,8 @@ function PullRow({ pull, stack }: { pull: PullSummary; stack?: StackPlace }) {
           {pull.repo}#{pull.number} by {pull.author.login}
         </div>
       </div>
-      <span className="shrink-0 text-xs text-neutral-500">{timeAgo(Date.parse(pull.updated_at) / 1000)}</span>
+      <DiffStat additions={pull.additions} deletions={pull.deletions} className="shrink-0 text-xs" />
+      <span className="w-14 shrink-0 text-right text-xs text-neutral-500">{timeAgo(Date.parse(pull.updated_at) / 1000)}</span>
     </Link>
   )
 }
