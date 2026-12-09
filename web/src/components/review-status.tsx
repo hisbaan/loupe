@@ -20,20 +20,27 @@ const EARLIER: Partial<Record<string, string>> = {
 
 type ReviewStatusProps = {
   pull: Pull
-  discussion: Discussion
+  /** null while it loads. */
+  discussion: Discussion | null
   onShowConversation: () => void
 }
 
-/** Where the review stands on GitHub: its decision, open threads, and whether your own review is out of date. */
+/**
+ * Where the review stands: conflicts, its decision on GitHub, open threads,
+ * whether your own review is out of date, and who's still asked to review.
+ */
 export function ReviewStatus({ pull, discussion, onShowConversation }: ReviewStatusProps) {
-  const decision = discussion.review_decision && DECISIONS[discussion.review_decision]
-  const unresolved = discussion.threads.filter((t) => !t.is_resolved).length
-  const mine = discussion.viewer_review
+  const conflicts = pull.state === "open" && pull.mergeable === false
+  const decision = discussion?.review_decision && DECISIONS[discussion.review_decision]
+  const unresolved = discussion?.threads.filter((t) => !t.is_resolved).length ?? 0
+  const mine = discussion?.viewer_review
   const earlier = mine?.commit_sha && mine.commit_sha !== pull.head.sha ? EARLIER[mine.state] : undefined
-  if (!decision && unresolved === 0 && !earlier) return null
+  const reviewers = [...pull.requested_reviewers.map((r) => r.login), ...pull.requested_teams.map((t) => t.name)]
+  if (!conflicts && !decision && unresolved === 0 && !earlier && reviewers.length === 0) return null
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
+      {conflicts && <span className={cn(chipClass, red)}>Conflicts with {pull.base.ref}</span>}
       {decision && <span className={cn(chipClass, decision.style)}>{decision.label}</span>}
       {unresolved > 0 && (
         <button type="button" onClick={onShowConversation} className={cn(chipClass, neutral, "hover:underline")}>
@@ -44,6 +51,9 @@ export function ReviewStatus({ pull, discussion, onShowConversation }: ReviewSta
         <span className={cn(chipClass, amber)} title="New commits were pushed since your last review">
           {earlier}
         </span>
+      )}
+      {reviewers.length > 0 && (
+        <span className="text-xs text-neutral-500">Waiting on {reviewers.join(", ")}</span>
       )}
     </div>
   )

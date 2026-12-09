@@ -31,6 +31,16 @@ export type Pull = {
   deletions: number
   changed_files: number
   commits: number
+  /** ISO 8601. */
+  created_at: string
+  updated_at: string
+  /** People and teams asked to review who haven't yet. */
+  requested_reviewers: { login: string; avatar_url: string | null }[]
+  requested_teams: { name: string }[]
+  /** `color` is hex without `#`, chosen by whoever made the label. */
+  labels: { name: string; color: string }[]
+  /** Whether it merges cleanly; null until GitHub has worked it out, and once it's merged. */
+  mergeable: boolean | null
 }
 
 export type PullFile = {

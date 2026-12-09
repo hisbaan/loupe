@@ -74,6 +74,34 @@ pub struct Pull {
     pub changed_files: u64,
     #[serde(default)]
     pub commits: u64,
+    /// ISO 8601.
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+    /// People and teams asked to review who haven't yet.
+    #[serde(default)]
+    pub requested_reviewers: Vec<Author>,
+    #[serde(default)]
+    pub requested_teams: Vec<Team>,
+    #[serde(default)]
+    pub labels: Vec<Label>,
+    /// Whether it merges cleanly. GitHub works this out in the background, so
+    /// it's `None` until it has (and once it's merged).
+    #[serde(default)]
+    pub mergeable: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Team {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Label {
+    pub name: String,
+    /// Hex without `#`, chosen by whoever made the label.
+    pub color: String,
 }
 
 impl Pull {

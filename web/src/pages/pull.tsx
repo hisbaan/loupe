@@ -9,8 +9,8 @@ import { StackNav } from "@/components/stack-nav"
 import { linkButtonClass, secondaryButtonClass } from "@/components/ui"
 import { api, type ApiResult } from "@/lib/api"
 import { useDiscussion } from "@/lib/discussion"
-import { cn, plural, scrollAndHold } from "@/lib/utils"
-import type { PullResponse, ReviewThread } from "@/lib/types"
+import { cn, plural, scrollAndHold, timeAgo } from "@/lib/utils"
+import type { Pull, PullResponse, ReviewThread } from "@/lib/types"
 
 type PullPageProps = {
   owner: string
@@ -125,8 +125,11 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
               {owner}/{repo} #{pull.number} · {pull.user.login} wants to merge {pull.head.ref} into {pull.base.ref}
               {pull.draft && " · draft"}
               {pull.state !== "open" && ` · ${pull.state}`}
+              {pull.created_at && ` · opened ${timeAgo(Date.parse(pull.created_at) / 1000)}`}
+              {pull.updated_at && `, updated ${timeAgo(Date.parse(pull.updated_at) / 1000)}`}
             </p>
             <h1 className="mt-1 text-2xl font-semibold">{pull.title}</h1>
+            <Labels labels={pull.labels} />
           </div>
           <div className="flex shrink-0 items-center gap-3 text-sm">
             <a
@@ -164,7 +167,7 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
             </>
           )}
         </p>
-        {loaded && <ReviewStatus pull={pull} discussion={loaded} onShowConversation={() => setMode("conversation")} />}
+        <ReviewStatus pull={pull} discussion={loaded} onShowConversation={() => setMode("conversation")} />
         {truncated && <p className="mt-2 text-sm text-amber-600">GitHub only returns the first 3000 files of this pull request.</p>}
         {stale && (
           <p className="mt-2 text-sm text-amber-600">
@@ -193,5 +196,29 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
         <Conversation owner={owner} repo={repo} pull={pull} state={discussion} onShowThread={showThread} />
       )}
     </Layout>
+  )
+}
+
+/** The label's own colour only if it's plain hex: whoever made the label chose it. */
+const labelColor = (color: string) => (/^[0-9a-f]{6}$/i.test(color) ? `#${color}` : undefined)
+
+function Labels({ labels }: { labels: Pull["labels"] }) {
+  if (labels.length === 0) return null
+  return (
+    <ul className="mt-2 flex flex-wrap gap-1.5">
+      {labels.map((label) => (
+        <li
+          key={label.name}
+          className="flex items-center gap-1.5 rounded-full border border-neutral-300 px-2 py-0.5 text-xs dark:border-neutral-700"
+        >
+          <span
+            aria-hidden
+            className="size-2 rounded-full bg-neutral-400"
+            style={{ backgroundColor: labelColor(label.color) }}
+          />
+          {label.name}
+        </li>
+      ))}
+    </ul>
   )
 }
