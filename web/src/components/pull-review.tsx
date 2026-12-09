@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { AgentGuideHint } from "@/components/agent-guide-hint"
 import { AgentNoteView } from "@/components/agent-note"
 import { AgentPanel } from "@/components/agent-panel"
+import { ChangeBreakdown } from "@/components/change-breakdown"
 import { CommentComposer, type GitHubTarget } from "@/components/comment-composer"
 import { FindingList, FindingNote } from "@/components/finding-note"
 import { GenerateControls, type GenerateAction } from "@/components/generate-controls"
@@ -296,6 +297,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
           {actions.length > 0 && <GenerateControls actions={actions} />}
           {!hasMine && <AgentGuideHint pullUrl={pull.html_url} />}
           <AgentPanel repo={repo} pull={pull} files={files} state={notes} threads={loaded?.threads ?? []} />
+          <ChangeBreakdown guide={record?.guide ?? null} layout={layout} />
           {record && <GuideContents guide={record.guide} layout={layout} />}
           {record && <FindingList findings={findings} statusOf={(f) => findingStatus(notes, f)} empty="No findings." />}
           {guides.length > 1 && (

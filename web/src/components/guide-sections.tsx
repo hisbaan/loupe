@@ -1,9 +1,11 @@
 import { AttentionBadge } from "@/components/attention-badge"
 import { DiffColumn, type DiffColumnProps, type DiffGroup } from "@/components/diff-column"
+import { DiffStat } from "@/components/diff-stat"
 import { Markdown } from "@/components/markdown"
 import { MermaidDiagram } from "@/components/mermaid-diagram"
 import { useSidebarNavigate } from "@/lib/sidebar"
 import type { GuideLayout, SectionLayout } from "@/lib/guide-layout"
+import { slicesStat } from "@/lib/patch"
 import { plural, sectionAnchor } from "@/lib/utils"
 import type { Guide } from "@/lib/types"
 
@@ -114,6 +116,7 @@ export function GuideContents({ guide, layout }: { guide: Guide; layout: GuideLa
                 </span>
                 <span className="flex items-center gap-2 pl-5 text-xs text-neutral-500">
                   <AttentionBadge attention={s.section.attention} />
+                  <DiffStat {...slicesStat(s.slices)} className="font-normal" />
                   {findings > 0 && plural(findings, "finding")}
                 </span>
               </button>

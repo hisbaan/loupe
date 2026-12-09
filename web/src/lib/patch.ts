@@ -133,3 +133,44 @@ export const KIND_LABELS: Record<HunkKind, string> = {
   test: "tests",
   config: "config",
 }
+
+/** Lines added and removed. */
+export type LineStat = { additions: number; deletions: number }
+
+export const sumStats = (stats: LineStat[]): LineStat =>
+  stats.reduce((a, b) => ({ additions: a.additions + b.additions, deletions: a.deletions + b.deletions }), {
+    additions: 0,
+    deletions: 0,
+  })
+
+const hunkStatCache = new WeakMap<AnalyzedFile, Map<string, LineStat>>()
+
+/** Each hunk's added and removed lines, counted from its part of the patch. */
+function hunkStats(file: AnalyzedFile): Map<string, LineStat> {
+  const cached = hunkStatCache.get(file)
+  if (cached) return cached
+  const stats = new Map<string, LineStat>()
+  const lines = file.patch?.split(/(?<=\n)/) ?? []
+  for (const hunk of file.analysis.hunks) {
+    const [start, end] = hunk.patch_lines
+    let additions = 0
+    let deletions = 0
+    for (const line of lines.slice(start, end)) {
+      if (line.startsWith("+")) additions++
+      else if (line.startsWith("-")) deletions++
+    }
+    stats.set(hunk.id, { additions, deletions })
+  }
+  hunkStatCache.set(file, stats)
+  return stats
+}
+
+/** A slice's added and removed lines; a whole file uses GitHub's counts, which cover diffs too large to show. */
+export function sliceStat(slice: FileSlice): LineStat {
+  const { file } = slice
+  if (slice.hunkIds == null) return { additions: file.additions, deletions: file.deletions }
+  const stats = hunkStats(file)
+  return sumStats(sliceHunks(slice).map((h) => stats.get(h.id) ?? { additions: 0, deletions: 0 }))
+}
+
+export const slicesStat = (slices: FileSlice[]): LineStat => sumStats(slices.map(sliceStat))
