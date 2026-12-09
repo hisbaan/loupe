@@ -65,6 +65,15 @@ pub struct Pull {
     pub user: Author,
     pub base: GitRef,
     pub head: GitRef,
+    /// Totals for the whole pull request, including files past the 3000 GitHub lists.
+    #[serde(default)]
+    pub additions: u64,
+    #[serde(default)]
+    pub deletions: u64,
+    #[serde(default)]
+    pub changed_files: u64,
+    #[serde(default)]
+    pub commits: u64,
 }
 
 impl Pull {

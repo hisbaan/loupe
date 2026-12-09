@@ -4,13 +4,11 @@ import { Markdown } from "@/components/markdown"
 import { MermaidDiagram } from "@/components/mermaid-diagram"
 import { useSidebarNavigate } from "@/lib/sidebar"
 import type { GuideLayout, SectionLayout } from "@/lib/guide-layout"
-import { sectionAnchor } from "@/lib/utils"
+import { plural, sectionAnchor } from "@/lib/utils"
 import type { Guide } from "@/lib/types"
 
 /** Changes no section places. */
 const REST_ANCHOR = "not-in-guide"
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
 
 function findingCount(guide: Guide, layout: SectionLayout) {
   const hunks = new Set(layout.section.hunk_ids)

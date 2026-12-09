@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { Conversation } from "@/components/conversation"
+import { DiffStat } from "@/components/diff-stat"
 import { Layout } from "@/components/layout"
 import { PullReview } from "@/components/pull-review"
 import { ReviewPanel } from "@/components/review-panel"
@@ -7,7 +8,7 @@ import { StackNav } from "@/components/stack-nav"
 import { linkButtonClass, secondaryButtonClass } from "@/components/ui"
 import { api, type ApiResult } from "@/lib/api"
 import { useDiscussion } from "@/lib/discussion"
-import { cn, scrollAndHold } from "@/lib/utils"
+import { cn, plural, scrollAndHold } from "@/lib/utils"
 import type { PullResponse, ReviewThread } from "@/lib/types"
 
 type PullPageProps = {
@@ -149,9 +150,18 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
             <ReviewPanel owner={owner} repo={repo} pull={pull} state={discussion} />
           </div>
         </div>
-        <p className="mt-2 text-sm text-neutral-500">
-          {files.length} files changed
-          {collapsedFiles > 0 && ` · ${collapsedFiles} collapsed`}
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-neutral-500">
+          <span>{plural(pull.changed_files, "file")} changed</span>
+          <span>·</span>
+          <span>{plural(pull.commits, "commit")}</span>
+          <span>·</span>
+          <DiffStat additions={pull.additions} deletions={pull.deletions} blocks />
+          {collapsedFiles > 0 && (
+            <>
+              <span>·</span>
+              <span>{collapsedFiles} collapsed</span>
+            </>
+          )}
         </p>
         {truncated && <p className="mt-2 text-sm text-amber-600">GitHub only returns the first 3000 files of this pull request.</p>}
         {stale && (

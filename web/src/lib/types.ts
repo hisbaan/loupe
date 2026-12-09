@@ -26,6 +26,11 @@ export type Pull = {
   user: { login: string; avatar_url: string | null }
   base: GitRef
   head: GitRef
+  /** Totals for the whole pull request, including files past the 3000 GitHub lists. */
+  additions: number
+  deletions: number
+  changed_files: number
+  commits: number
 }
 
 export type PullFile = {
