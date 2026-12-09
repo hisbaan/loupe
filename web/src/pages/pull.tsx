@@ -4,6 +4,7 @@ import { DiffStat } from "@/components/diff-stat"
 import { Layout } from "@/components/layout"
 import { PullReview } from "@/components/pull-review"
 import { ReviewPanel } from "@/components/review-panel"
+import { ReviewStatus } from "@/components/review-status"
 import { StackNav } from "@/components/stack-nav"
 import { linkButtonClass, secondaryButtonClass } from "@/components/ui"
 import { api, type ApiResult } from "@/lib/api"
@@ -163,6 +164,7 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
             </>
           )}
         </p>
+        {loaded && <ReviewStatus pull={pull} discussion={loaded} onShowConversation={() => setMode("conversation")} />}
         {truncated && <p className="mt-2 text-sm text-amber-600">GitHub only returns the first 3000 files of this pull request.</p>}
         {stale && (
           <p className="mt-2 text-sm text-amber-600">
