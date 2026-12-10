@@ -119,19 +119,21 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
   return (
     <Layout wide>
       <div className="mb-6">
-        <div className="flex items-start gap-4">
+        {/* On a phone the actions go below the title so it gets the whole width; right-aligned so the review
+            panel, which opens from the button's right edge, stays on screen. */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
           <div className="min-w-0 flex-1">
-            <p className="text-sm text-neutral-500">
+            <p className="text-sm wrap-anywhere text-neutral-500">
               {owner}/{repo} #{pull.number} · {pull.user.login} wants to merge {pull.head.ref} into {pull.base.ref}
               {pull.draft && " · draft"}
               {pull.state !== "open" && ` · ${pull.state}`}
               {pull.created_at && ` · opened ${timeAgo(Date.parse(pull.created_at) / 1000)}`}
               {pull.updated_at && `, updated ${timeAgo(Date.parse(pull.updated_at) / 1000)}`}
             </p>
-            <h1 className="mt-1 text-2xl font-semibold">{pull.title}</h1>
+            <h1 className="mt-1 text-xl font-semibold wrap-break-word sm:text-2xl">{pull.title}</h1>
             <Labels labels={pull.labels} />
           </div>
-          <div className="flex shrink-0 items-center gap-3 text-sm">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 text-sm">
             <a
               href={pull.html_url}
               target="_blank"
