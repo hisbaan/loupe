@@ -1,6 +1,8 @@
 //! Your open notes (and the pull request's unresolved review threads) as
 //! markdown for your coding agent, pinned to the head commit. The one export:
-//! "Copy for agent" in the browser and `read_notes` over MCP both use it.
+//! "Copy for agent" in the browser and `read_notes` over MCP both use it. Text
+//! from a guide that a note answers is quoted as the guide's words, like
+//! GitHub comments are quoted as their authors'.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -9,7 +11,7 @@ use std::{
 
 use regex::Regex;
 
-use super::Note;
+use super::{Anchor, GuideTarget, Note};
 use crate::{
     discussion::{OpenThread, OpenThreads},
     pulls::{AnalyzedFile, PullResponse},
@@ -71,33 +73,52 @@ pub fn markdown(
         } else {
             String::new()
         };
-        let placed = match &note.hunk_id {
-            Some(id) => hunk_ids.contains(id.as_str()),
-            None => note.head_sha == pull.head.sha,
+        let section = match note.anchor() {
+            Anchor::Lines {
+                path,
+                old_side,
+                start,
+                end,
+            } => {
+                let placed = match &note.hunk_id {
+                    Some(id) => hunk_ids.contains(id.as_str()),
+                    None => note.head_sha == pull.head.sha,
+                };
+                let code = if placed {
+                    snippet(files.get(path).copied(), old_side, start, end)
+                } else {
+                    note.snippet.clone()
+                };
+                let mut location = format!("- **Where:** {}", place(path, old_side, start, end));
+                if !placed {
+                    location.push_str(&format!(
+                        "\n- **Written on:** commit `{}`; these lines have changed since, so check whether it still \
+                         applies.",
+                        short_sha(&note.head_sha)
+                    ));
+                }
+                let mut section = vec![format!("## {n}. Note{id}"), location];
+                section.extend(code.map(|code| fence(&code, path)));
+                section.push(note.body.clone());
+                section
+            }
+            Anchor::Guide { target, quoted } => {
+                let about = target.map_or("part of a guide", GuideTarget::describe);
+                let commit = match note.head_sha == pull.head.sha {
+                    true => "the head commit".to_owned(),
+                    false => format!("an earlier commit, `{}`", short_sha(&note.head_sha)),
+                };
+                vec![
+                    format!("## {n}. Note on the guide{id}"),
+                    format!(
+                        "- **About:** {about}, in the guide to {commit}. It's quoted below as the guide wrote it, for \
+                         context; the note after it is the user's."
+                    ),
+                    quote(quoted),
+                    note.body.clone(),
+                ]
+            }
         };
-        let code = if placed {
-            snippet(
-                files.get(note.path.as_str()).copied(),
-                note.side == "old",
-                note.start_line,
-                note.end_line,
-            )
-        } else {
-            note.snippet.clone()
-        };
-        let mut location = format!(
-            "- **Where:** {}",
-            place(&note.path, note.side == "old", note.start_line, note.end_line)
-        );
-        if !placed {
-            location.push_str(&format!(
-                "\n- **Written on:** commit `{}`; these lines have changed since, so check whether it still applies.",
-                short_sha(&note.head_sha)
-            ));
-        }
-        let mut section = vec![format!("## {n}. Note{id}"), location];
-        section.extend(code.map(|code| fence(&code, &note.path)));
-        section.push(note.body.clone());
         parts.push(section.join("\n\n"));
     }
 
@@ -341,20 +362,21 @@ mod tests {
         }
     }
 
-    #[test]
-    fn shows_ids_only_over_mcp() {
-        let head = "a".repeat(40);
-        let note = Note {
-            id: 42,
-            path: "a.rs".into(),
-            side: "new".into(),
-            start_line: 3,
-            end_line: 3,
-            head_sha: head.clone(),
+    fn guide_note(id: i64, head_sha: &str) -> Note {
+        Note {
+            id,
+            path: None,
+            side: None,
+            start_line: None,
+            end_line: None,
+            head_sha: head_sha.into(),
             hunk_id: None,
             snippet: None,
-            body: "Rename this.".into(),
+            body: "Yes: wires can land the next morning.".into(),
             finding_key: None,
+            guide_id: Some(3),
+            guide_target: Some("question:1".into()),
+            quote: Some("Is a hard 12h interval right?\nOr not?".into()),
             resolved: false,
             resolved_by: None,
             resolution: None,
@@ -362,6 +384,22 @@ mod tests {
             handed_off_at: None,
             created_at: 0,
             updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn shows_ids_only_over_mcp() {
+        let head = "a".repeat(40);
+        let note = Note {
+            path: Some("a.rs".into()),
+            side: Some("new".into()),
+            start_line: Some(3),
+            end_line: Some(3),
+            guide_id: None,
+            guide_target: None,
+            quote: None,
+            body: "Rename this.".into(),
+            ..guide_note(42, &head)
         };
         let pr = pull_response(&head);
 
@@ -371,6 +409,28 @@ mod tests {
 
         let mcp = markdown("o", "r", &pr, std::slice::from_ref(&note), None, true);
         assert!(mcp.contains("## 1. Note (id 42)\n"));
+        assert!(mcp.contains("call resolve_notes with its id"));
+    }
+
+    #[test]
+    fn quotes_what_a_guide_note_answers() {
+        let head = "a".repeat(40);
+        let earlier = "c".repeat(40);
+        let pr = pull_response(&head);
+        let notes = [guide_note(42, &head), guide_note(43, &earlier)];
+
+        let copied = markdown("o", "r", &pr, &notes, None, false);
+        assert!(copied.contains("## 1. Note on the guide\n"));
+        assert!(
+            copied.contains("a question the guide asks the pull request's author, in the guide to the head commit")
+        );
+        assert!(copied.contains("> Is a hard 12h interval right?\n> Or not?\n\nYes: wires can land the next morning."));
+        assert!(copied.contains("in the guide to an earlier commit, `ccccccc`"));
+        assert!(!copied.contains("resolve_notes"));
+
+        let mcp = markdown("o", "r", &pr, &notes, None, true);
+        assert!(mcp.contains("## 1. Note on the guide (id 42)"));
+        assert!(mcp.contains("## 2. Note on the guide (id 43)"));
         assert!(mcp.contains("call resolve_notes with its id"));
     }
 }

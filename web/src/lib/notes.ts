@@ -1,6 +1,7 @@
-// Agent notes: private comments for your coding agent, what you decided about a
-// guide's findings, and where each comment goes (GitHub or your agent). The
-// markdown handed to the agent is built by the server (api/src/notes/export.rs).
+// Agent notes: private comments for your coding agent, on lines or on part of a
+// guide, what you decided about a guide's findings, and where each comment goes
+// (GitHub or your agent). The markdown handed to the agent is built by the
+// server (api/src/notes/export.rs).
 
 import { useCallback, useEffect, useState } from "react"
 import { api, type ApiResult } from "@/lib/api"
@@ -9,9 +10,13 @@ import type {
   AnalyzedFile,
   Finding,
   FindingDecision,
+  GuideAgentNote,
+  GuideTarget,
   HunkAnalysis,
+  LineAgentNote,
   LineSide,
   NewAgentNote,
+  NewGuideNote,
 } from "@/lib/types"
 
 export type AgentNotesState = {
@@ -20,6 +25,7 @@ export type AgentNotesState = {
   error: string | null
   /** Each resolves to an error message, or null when done. */
   add: (note: NewAgentNote) => Promise<string | null>
+  addOnGuide: (note: NewGuideNote) => Promise<string | null>
   update: (id: number, change: { body?: string; resolved?: boolean }) => Promise<string | null>
   remove: (id: number) => Promise<string | null>
   decide: (findingKey: string, decision: FindingDecision | null) => Promise<string | null>
@@ -62,6 +68,7 @@ export function useAgentNotes(owner: string, repo: string, number: number): Agen
     decisions,
     error,
     add: (note) => run(() => api.addNote(owner, repo, number, note)),
+    addOnGuide: (note) => run(() => api.addGuideNote(owner, repo, number, note)),
     update: (id, change) => run(() => api.updateNote(id, change)),
     remove: (id) => run(() => api.deleteNote(id)),
     decide: (key, decision) => run(() => api.decideFinding(owner, repo, number, key, decision)),
@@ -96,13 +103,32 @@ export function findingDraft(finding: Finding): string {
     .join("\n\n")
 }
 
+export const isLineNote = (note: AgentNote): note is LineAgentNote => note.guide_target === null
+export const isGuideNote = (note: AgentNote): note is GuideAgentNote => note.guide_target !== null
+
 /**
  * Whether a note's lines are in the diff on screen: its hunk is unchanged
  * (hunk ids hash the path and the hunk's text, line numbers included). A note
  * with no hunk only places on the commit it was written on.
  */
-export function isPlaced(note: AgentNote, hunkIds: Set<string>, headSha: string): boolean {
+export function isPlaced(note: LineAgentNote, hunkIds: Set<string>, headSha: string): boolean {
   return note.hunk_id ? hunkIds.has(note.hunk_id) : note.head_sha === headSha
+}
+
+/**
+ * Whether a note shows where it was written: under its lines while they're in
+ * the diff, or beside the part of the guide it answers while that guide is the
+ * one on screen.
+ */
+export function isShown(note: AgentNote, hunkIds: Set<string>, headSha: string, guideId: number | null): boolean {
+  return isLineNote(note) ? isPlaced(note, hunkIds, headSha) : note.guide_id != null && note.guide_id === guideId
+}
+
+/** What part of a guide a note answers: "the overview", "question 2", "section 3". */
+export function guideTargetLabel(target: GuideTarget): string {
+  if (target === "summary") return "the overview"
+  const [kind, n] = target.split(":")
+  return `${kind} ${Number(n) + 1}`
 }
 
 /** The hunk a line range starts in, on one side. */

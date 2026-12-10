@@ -1,11 +1,11 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { FilesRead } from "@/components/files-read"
 import { Markdown } from "@/components/markdown"
 import { ProvenanceBadges } from "@/components/provenance-badges"
 import { linkButtonClass } from "@/components/ui"
 import { coverage, shortSha } from "@/lib/guides"
 import { timeAgo } from "@/lib/utils"
-import type { AnalyzedFile, GuideRecord } from "@/lib/types"
+import type { AnalyzedFile, GuideRecord, GuideTarget } from "@/lib/types"
 
 type GuideSummaryProps = {
   record: GuideRecord
@@ -14,10 +14,12 @@ type GuideSummaryProps = {
   baseUrl: string
   /** Shares or unshares your own agent guide; resolves to an error message, if any. */
   setShared: (shared: boolean) => Promise<string | null>
+  /** Your notes for your agent on part of the guide, and a way to add one. */
+  notesFor: (target: GuideTarget) => ReactNode
 }
 
 /** The guide's overview and questions, with who made it and how. */
-export function GuideSummary({ record, files, baseUrl, setShared }: GuideSummaryProps) {
+export function GuideSummary({ record, files, baseUrl, setShared, notesFor }: GuideSummaryProps) {
   const { guide } = record
   const { covered, total } = coverage(record, files)
   return (
@@ -42,16 +44,23 @@ export function GuideSummary({ record, files, baseUrl, setShared }: GuideSummary
           the rest are under "Not in this guide".
         </p>
       )}
-      <h2 className="mt-3 text-sm font-medium">Overview</h2>
-      <Markdown baseUrl={baseUrl} links={false} className="mt-1">
-        {guide.summary}
-      </Markdown>
+      <div className="group">
+        <h2 className="mt-3 text-sm font-medium">Overview</h2>
+        <Markdown baseUrl={baseUrl} links={false} className="mt-1">
+          {guide.summary}
+        </Markdown>
+        {notesFor("summary")}
+      </div>
       {guide.questions.length > 0 && (
         <>
           <h2 className="mt-4 text-sm font-medium">Questions for the author</h2>
           <ul className="mt-1 list-disc pl-5 text-sm text-neutral-600 dark:text-neutral-400">
-            {guide.questions.map((q) => (
-              <li key={q}>{q}</li>
+            {guide.questions.map((q, i) => (
+              // By position: notes on a question are kept by its index.
+              <li key={i} className="group">
+                {q}
+                <div className="text-neutral-900 dark:text-neutral-100">{notesFor(`question:${i}`)}</div>
+              </li>
             ))}
           </ul>
         </>

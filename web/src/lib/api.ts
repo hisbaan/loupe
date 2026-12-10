@@ -13,6 +13,7 @@ import type {
   LineCommentRequest,
   Me,
   NewAgentNote,
+  NewGuideNote,
   NewVaultKey,
   PullResponse,
   PullListResponse,
@@ -161,6 +162,9 @@ export const api = {
     request<AgentNoteList>(`${pullPath(owner, repo, number)}/notes`),
   addNote: (owner: string, repo: string, number: number, note: NewAgentNote) =>
     request<AgentNote>(`${pullPath(owner, repo, number)}/notes`, postJson(note)),
+  /** A note on part of a guide; the server copies the text it answers from the guide. */
+  addGuideNote: (owner: string, repo: string, number: number, note: NewGuideNote) =>
+    request<AgentNote>(`${pullPath(owner, repo, number)}/guide-notes`, postJson(note)),
   updateNote: (id: number, change: { body?: string; resolved?: boolean }) =>
     request<AgentNote>(`/notes/${id}`, sendJson("PATCH", change)),
   deleteNote: (id: number) => request<void>(`/notes/${id}`, { method: "DELETE" }),

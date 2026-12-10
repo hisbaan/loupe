@@ -1,4 +1,5 @@
-//! Agent notes: your private comments on a pull request's lines, handed to your
+//! Agent notes: your private comments on a pull request's lines, or on what a
+//! guide to it says (its overview, a question, a section), handed to your
 //! coding agent as markdown (`export.rs`), copied from the browser or read by
 //! the agent over MCP. The agent can resolve them once it has addressed them.
 //! Also what you decided about a guide's findings. Every query is scoped to the
@@ -18,13 +19,14 @@ use crate::{
     auth::CurrentUser,
     discussion,
     error::{AppError, AppResult},
-    github, pulls,
+    github, guides, pulls,
     state::AppState,
 };
 
 const MAX_BODY_CHARS: usize = 65_536;
 const MAX_PATH_CHARS: usize = 4_096;
 const MAX_SNIPPET_BYTES: usize = 32 * 1024;
+const MAX_QUOTE_BYTES: usize = 32 * 1024;
 const MAX_RESOLUTION_CHARS: usize = 4_096;
 /// Notes one `resolve_notes` call can resolve.
 const MAX_RESOLVED_AT_ONCE: usize = 100;
@@ -34,26 +36,38 @@ const MAX_NOTES_PER_PULL: i64 = 500;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/repos/{owner}/{repo}/pulls/{number}/notes", get(list).post(create))
+        .route(
+            "/repos/{owner}/{repo}/pulls/{number}/guide-notes",
+            post(create_on_guide),
+        )
         .route("/repos/{owner}/{repo}/pulls/{number}/notes/hand-off", post(hand_off))
         .route("/repos/{owner}/{repo}/pulls/{number}/finding-decisions", put(decide))
         .route("/notes/{id}", patch(update).delete(remove))
 }
 
+/// A note on lines (`path` to `end_line` set) or on a guide (`guide_target`
+/// and `quote` set); the table's checks keep it one or the other.
 #[derive(Debug, Serialize, sqlx::FromRow)]
 struct Note {
     id: i64,
-    path: String,
+    path: Option<String>,
     /// `new` or `old`.
-    side: String,
-    start_line: i64,
-    end_line: i64,
-    /// The commit the lines refer to.
+    side: Option<String>,
+    start_line: Option<i64>,
+    end_line: Option<i64>,
+    /// The commit the lines refer to, or that the guide was written for.
     head_sha: String,
     /// The hunk the lines were in; while it's still in the diff, so are they.
     hunk_id: Option<String>,
     snippet: Option<String>,
     body: String,
     finding_key: Option<String>,
+    /// The guide the note answers, while it exists.
+    guide_id: Option<i64>,
+    /// Which part of the guide: `summary`, `question:<n>` or `section:<n>`.
+    guide_target: Option<String>,
+    /// That part's text, as the guide had it.
+    quote: Option<String>,
     resolved: bool,
     /// `user` or `agent`, when resolved.
     resolved_by: Option<String>,
@@ -65,12 +79,120 @@ struct Note {
     updated_at: i64,
 }
 
+/// What a note is about.
+enum Anchor<'a> {
+    Lines {
+        path: &'a str,
+        old_side: bool,
+        start: i64,
+        end: i64,
+    },
+    Guide {
+        /// `None` if it can't be read (it always can, as written here).
+        target: Option<GuideTarget>,
+        quoted: &'a str,
+    },
+}
+
+impl Note {
+    fn anchor(&self) -> Anchor<'_> {
+        match (
+            &self.guide_target,
+            &self.path,
+            &self.side,
+            self.start_line,
+            self.end_line,
+        ) {
+            (None, Some(path), Some(side), Some(start), Some(end)) => Anchor::Lines {
+                path,
+                old_side: side == "old",
+                start,
+                end,
+            },
+            _ => Anchor::Guide {
+                target: self.guide_target.as_deref().and_then(GuideTarget::parse),
+                quoted: self.quote.as_deref().unwrap_or(""),
+            },
+        }
+    }
+}
+
 /// A macro so queries can `concat!` onto it and stay `&'static str`.
 macro_rules! columns {
     () => {
-        "id, path, side, start_line, end_line, head_sha, hunk_id, snippet, body, finding_key, resolved, resolved_by,
-         resolution, handed_off_sha, handed_off_at, created_at, updated_at"
+        "id, path, side, start_line, end_line, head_sha, hunk_id, snippet, body, finding_key, guide_id, guide_target,
+         quote, resolved, resolved_by, resolution, handed_off_sha, handed_off_at, created_at, updated_at"
     };
+}
+
+/// The part of a guide a note answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuideTarget {
+    Summary,
+    /// 0-based.
+    Question(usize),
+    /// 0-based.
+    Section(usize),
+}
+
+impl GuideTarget {
+    fn parse(s: &str) -> Option<Self> {
+        let index = |n: &str| {
+            n.parse()
+                .ok()
+                .filter(|_| n.len() <= 4 && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        match s.split_once(':') {
+            None if s == "summary" => Some(Self::Summary),
+            Some(("question", n)) => index(n).map(Self::Question),
+            Some(("section", n)) => index(n).map(Self::Section),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Summary => "summary".into(),
+            Self::Question(n) => format!("question:{n}"),
+            Self::Section(n) => format!("section:{n}"),
+        }
+    }
+
+    /// What it is, for the agent.
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Summary => "the guide's overview of the pull request",
+            Self::Question(_) => "a question the guide asks the pull request's author",
+            Self::Section(_) => "a section of the guide (its title, then its overview)",
+        }
+    }
+
+    /// Its text in a guide's JSON. Read loosely, so it works on any schema version.
+    fn text(self, guide: &serde_json::Value) -> Option<String> {
+        let text = match self {
+            Self::Summary => guide.get("summary")?.as_str()?.to_owned(),
+            Self::Question(n) => guide.get("questions")?.get(n)?.as_str()?.to_owned(),
+            Self::Section(n) => {
+                let section = guide.get("sections")?.get(n)?;
+                let title = section.get("title")?.as_str()?;
+                let overview = section.get("overview")?.as_str()?;
+                format!("{title}\n\n{overview}")
+            }
+        };
+        Some(truncate(text.trim(), MAX_QUOTE_BYTES))
+    }
+}
+
+/// At most `max` bytes, cut at a character boundary, marked if cut.
+fn truncate(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -162,16 +284,7 @@ async fn create(
     let finding_key = new.finding_key.as_deref().map(check_key).transpose()?;
 
     let repo_id = repo_id(&state, &user, &owner, &repo, number).await?;
-    let count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM agent_notes WHERE user_id = ? AND repo_id = ? AND pr_number = ?")
-            .bind(user.id)
-            .bind(repo_id)
-            .bind(number as i64)
-            .fetch_one(&state.db)
-            .await?;
-    if count >= MAX_NOTES_PER_PULL {
-        return Err(AppError::BadRequest("too many notes on this pull request".into()));
-    }
+    check_room(&state, user.id, repo_id, number).await?;
 
     let note: Note = sqlx::query_as(concat!(
         "INSERT INTO agent_notes (user_id, repo_id, pr_number, path, side, start_line, end_line, head_sha, hunk_id,
@@ -192,6 +305,68 @@ async fn create(
     .bind(&new.snippet)
     .bind(body)
     .bind(finding_key)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(note))
+}
+
+async fn check_room(state: &AppState, user_id: i64, repo_id: i64, number: u64) -> AppResult<()> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_notes WHERE user_id = ? AND repo_id = ? AND pr_number = ?")
+            .bind(user_id)
+            .bind(repo_id)
+            .bind(number as i64)
+            .fetch_one(&state.db)
+            .await?;
+    if count >= MAX_NOTES_PER_PULL {
+        return Err(AppError::BadRequest("too many notes on this pull request".into()));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct NewGuideNote {
+    guide_id: i64,
+    /// `summary`, `question:<n>` or `section:<n>`.
+    target: String,
+    body: String,
+}
+
+/// A note on part of a guide you can see. The text it answers is copied from
+/// the guide here, not taken from the request.
+async fn create_on_guide(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((owner, repo, number)): Path<(String, String, u64)>,
+    Json(new): Json<NewGuideNote>,
+) -> AppResult<Json<Note>> {
+    let body = check_body(&new.body)?;
+    let target = GuideTarget::parse(&new.target).ok_or_else(|| AppError::BadRequest("invalid target".into()))?;
+    let token = github::user_token(&state, user.id).await?;
+    let pull = pulls::fetch_pull_only(&state, &token, &owner, &repo, number).await?;
+    let (head_sha, guide) = guides::visible_guide_json(&state.db, user.id, &pull, new.guide_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let quote = target
+        .text(&guide)
+        .ok_or_else(|| AppError::BadRequest("the guide has no such part".into()))?;
+    let repo_id = pull.repo_id()?;
+    check_room(&state, user.id, repo_id, number).await?;
+
+    let note: Note = sqlx::query_as(concat!(
+        "INSERT INTO agent_notes (user_id, repo_id, pr_number, head_sha, body, guide_id, guide_target, quote)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING ",
+        columns!()
+    ))
+    .bind(user.id)
+    .bind(repo_id)
+    .bind(number as i64)
+    .bind(&head_sha)
+    .bind(body)
+    .bind(new.guide_id)
+    .bind(target.key())
+    .bind(quote)
     .fetch_one(&state.db)
     .await?;
     Ok(Json(note))
@@ -510,6 +685,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_guide_targets() {
+        assert_eq!(GuideTarget::parse("summary"), Some(GuideTarget::Summary));
+        assert_eq!(GuideTarget::parse("question:2"), Some(GuideTarget::Question(2)));
+        assert_eq!(GuideTarget::parse("section:0"), Some(GuideTarget::Section(0)));
+        for bad in [
+            "",
+            "summary:1",
+            "question:",
+            "question:-1",
+            "question:+1",
+            "section:99999",
+            "finding:1",
+        ] {
+            assert_eq!(GuideTarget::parse(bad), None, "{bad}");
+        }
+        assert_eq!(GuideTarget::Question(3).key(), "question:3");
+    }
+
+    #[test]
+    fn quotes_parts_of_a_guide() {
+        let guide = serde_json::json!({
+            "summary": " Adds a checker. ",
+            "sections": [{ "title": "Query", "overview": "One UNION ALL." }],
+            "questions": ["Is 12h right?"],
+        });
+        assert_eq!(GuideTarget::Summary.text(&guide).as_deref(), Some("Adds a checker."));
+        assert_eq!(GuideTarget::Question(0).text(&guide).as_deref(), Some("Is 12h right?"));
+        assert_eq!(GuideTarget::Question(1).text(&guide), None);
+        assert_eq!(
+            GuideTarget::Section(0).text(&guide).as_deref(),
+            Some("Query\n\nOne UNION ALL.")
+        );
+        assert_eq!(truncate("héllo", 2), "h…");
+    }
+
+    #[test]
     fn validates_shas() {
         assert!(check_sha(&"a".repeat(40)).is_ok());
         assert!(check_sha(&"0".repeat(64)).is_ok());
@@ -632,5 +843,96 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(rows, vec![(5, false, None), (6, true, Some("user".into()))]);
+    }
+    /// 0013 keeps line notes and who resolved them, and keeps every note
+    /// either on lines or on a guide.
+    #[tokio::test]
+    async fn guide_notes_migration_keeps_notes() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in [
+            include_str!("../../migrations/0001_init.sql"),
+            include_str!("../../migrations/0002_reviews.sql"),
+            include_str!("../../migrations/0003_vault.sql"),
+            include_str!("../../migrations/0004_source_cache.sql"),
+            include_str!("../../migrations/0005_sharing.sql"),
+            include_str!("../../migrations/0006_self_reviews.sql"),
+            include_str!("../../migrations/0007_user_settings.sql"),
+            include_str!("../../migrations/0008_effort.sql"),
+            include_str!("../../migrations/0009_agent_notes.sql"),
+            include_str!("../../migrations/0010_agent_reviews.sql"),
+            include_str!("../../migrations/0011_guides.sql"),
+        ] {
+            sqlx::raw_sql(sql).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO users (id, github_id, login) VALUES (1, 1, 'a')")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_notes (id, user_id, repo_id, pr_number, path, side, start_line, end_line, head_sha,
+                                      body, resolved)
+             VALUES (5, 1, 2, 3, 'a.rs', 'new', 1, 2, 'h', 'open', 0), (6, 1, 2, 3, 'b.rs', 'old', 4, 4, 'h', 'done', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        for sql in [
+            include_str!("../../migrations/0012_agent_resolved.sql"),
+            include_str!("../../migrations/0013_guide_notes.sql"),
+        ] {
+            sqlx::raw_sql(sql).execute(&db).await.unwrap();
+        }
+
+        let rows: Vec<(i64, String, bool, Option<String>)> =
+            sqlx::query_as("SELECT id, body, resolved, resolved_by FROM agent_notes ORDER BY id")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (5, "open".into(), false, None),
+                (6, "done".into(), true, Some("user".into()))
+            ]
+        );
+
+        let insert = |sql: &'static str| sqlx::query(sql).execute(&db);
+        // On a guide.
+        insert(
+            "INSERT INTO agent_notes (user_id, repo_id, pr_number, head_sha, body, guide_target, quote)
+             VALUES (1, 2, 3, 'h', 'answer', 'question:0', 'Why?')",
+        )
+        .await
+        .unwrap();
+        // Both, or neither.
+        assert!(
+            insert(
+                "INSERT INTO agent_notes (user_id, repo_id, pr_number, path, side, start_line, end_line, head_sha,
+                                          body, guide_target, quote)
+                 VALUES (1, 2, 3, 'a.rs', 'new', 1, 1, 'h', 'x', 'summary', 'q')",
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            insert("INSERT INTO agent_notes (user_id, repo_id, pr_number, head_sha, body) VALUES (1, 2, 3, 'h', 'x')")
+                .await
+                .is_err()
+        );
+        // Only resolved notes say who resolved them.
+        assert!(
+            insert(
+                "INSERT INTO agent_notes (user_id, repo_id, pr_number, head_sha, body, guide_target, quote,
+                                          resolved_by)
+                 VALUES (1, 2, 3, 'h', 'x', 'summary', 'q', 'agent')",
+            )
+            .await
+            .is_err()
+        );
     }
 }

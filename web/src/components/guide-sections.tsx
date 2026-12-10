@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { AttentionBadge } from "@/components/attention-badge"
 import { DiffColumn, type DiffColumnProps, type DiffGroup } from "@/components/diff-column"
 import { DiffStat } from "@/components/diff-stat"
@@ -22,14 +23,16 @@ type SectionHeaderProps = {
   guide: Guide
   /** Where relative links in the text would resolve; links are shown as text. */
   baseUrl: string
+  /** Your notes for your agent on the section, and a way to add one. */
+  notes?: ReactNode
 }
 
 /** A section's title and prose, above its code. */
-function SectionHeader({ layout, guide, baseUrl }: SectionHeaderProps) {
+function SectionHeader({ layout, guide, baseUrl, notes }: SectionHeaderProps) {
   const { section, index, slices } = layout
   const findings = findingCount(guide, layout)
   return (
-    <header className="flex flex-col gap-2">
+    <header className="group flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 className="text-lg font-semibold">
           <span className="mr-2 text-neutral-400">{index + 1}</span>
@@ -47,6 +50,7 @@ function SectionHeader({ layout, guide, baseUrl }: SectionHeaderProps) {
       {section.diagram && (
         <MermaidDiagram source={section.diagram.source} caption={section.diagram.caption} title={section.title} />
       )}
+      {notes && <div>{notes}</div>}
     </header>
   )
 }
@@ -56,19 +60,26 @@ type GuideDiffProps<T> = Omit<DiffColumnProps<T>, "groups" | "collapsed"> & {
   layout: GuideLayout
   /** Where relative links in model text would resolve; links are shown as text. */
   baseUrl: string
+  /** Your notes for your agent on a section (by index), and a way to add one. */
+  sectionNotes?: (index: number) => ReactNode
 }
 
 /** The diff laid out by a guide: its sections, whatever they leave out, then what the pre-pass collapsed. */
-export function GuideDiff<T>({ guide, layout, baseUrl, ...props }: GuideDiffProps<T>) {
-  return <DiffColumn groups={groups(guide, layout, baseUrl)} collapsed={layout.collapsed} {...props} />
+export function GuideDiff<T>({ guide, layout, baseUrl, sectionNotes, ...props }: GuideDiffProps<T>) {
+  return <DiffColumn groups={groups(guide, layout, baseUrl, sectionNotes)} collapsed={layout.collapsed} {...props} />
 }
 
-function groups(guide: Guide | null, layout: GuideLayout, baseUrl: string): DiffGroup[] {
+function groups(
+  guide: Guide | null,
+  layout: GuideLayout,
+  baseUrl: string,
+  sectionNotes?: (index: number) => ReactNode,
+): DiffGroup[] {
   const groups: DiffGroup[] = guide
     ? layout.sections.map((s) => ({
         key: `section-${s.index}`,
         id: sectionAnchor(s.index),
-        header: <SectionHeader layout={s} guide={guide} baseUrl={baseUrl} />,
+        header: <SectionHeader layout={s} guide={guide} baseUrl={baseUrl} notes={sectionNotes?.(s.index)} />,
         slices: s.slices,
       }))
     : []

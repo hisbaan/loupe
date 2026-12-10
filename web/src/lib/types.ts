@@ -335,22 +335,13 @@ export type JobProgress<R> =
 
 export type GuideProgress = JobProgress<GuideRecord>
 
-// Mirrors api/src/notes: private notes for your coding agent.
-export type AgentNote = {
+// Mirrors api/src/notes: private notes for your coding agent, on lines or on
+// part of a guide.
+type AgentNoteBase = {
   id: number
-  path: string
-  side: LineSide
-  start_line: number
-  end_line: number
-  /** The commit the lines refer to. */
+  /** The commit the lines refer to, or that the guide was written for. */
   head_sha: string
-  /** The hunk the lines were in; while it's still in the diff, so are they. */
-  hunk_id: string | null
-  /** The lines as the diff showed them. */
-  snippet: string | null
   body: string
-  /** The guide finding it was accepted from. */
-  finding_key: string | null
   resolved: boolean
   /** Who resolved it: you, or your agent once it addressed it. */
   resolved_by: "user" | "agent" | null
@@ -363,10 +354,48 @@ export type AgentNote = {
   updated_at: number
 }
 
+export type LineAgentNote = AgentNoteBase & {
+  path: string
+  side: LineSide
+  start_line: number
+  end_line: number
+  /** The hunk the lines were in; while it's still in the diff, so are they. */
+  hunk_id: string | null
+  /** The lines as the diff showed them. */
+  snippet: string | null
+  /** The guide finding it was accepted from. */
+  finding_key: string | null
+  guide_id: null
+  guide_target: null
+  quote: null
+}
+
+/** `summary`, `question:<n>` or `section:<n>` (0-based). */
+export type GuideTarget = "summary" | `question:${number}` | `section:${number}`
+
+export type GuideAgentNote = AgentNoteBase & {
+  path: null
+  side: null
+  start_line: null
+  end_line: null
+  hunk_id: null
+  snippet: null
+  finding_key: null
+  /** The guide it answers, while that exists. */
+  guide_id: number | null
+  guide_target: GuideTarget
+  /** The text it answers, as the guide had it (a section's is its title, then its overview). */
+  quote: string
+}
+
+export type AgentNote = LineAgentNote | GuideAgentNote
+
 export type NewAgentNote = Pick<
-  AgentNote,
+  LineAgentNote,
   "path" | "side" | "start_line" | "end_line" | "head_sha" | "hunk_id" | "snippet" | "body" | "finding_key"
 >
+
+export type NewGuideNote = { guide_id: number; target: GuideTarget; body: string }
 
 export type FindingDecision = "dismissed" | "github"
 

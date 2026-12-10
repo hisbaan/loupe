@@ -2,13 +2,15 @@ import { useState, type ReactNode } from "react"
 import { LockIcon, Resolution } from "@/components/agent-note"
 import { Link } from "@/components/link"
 import { errorMessage, ghostButtonClass, secondaryButtonClass } from "@/components/ui"
-import { isPlaced, type AgentNotesState } from "@/lib/notes"
+import { guideTargetLabel, isLineNote, isShown, type AgentNotesState } from "@/lib/notes"
 import type { AgentNote, AnalyzedFile, Pull, ReviewThread } from "@/lib/types"
 
 type AgentPanelProps = {
   repo: string
   pull: Pull
   files: AnalyzedFile[]
+  /** The guide on screen, if any. */
+  guideId: number | null
   state: AgentNotesState
   /** The pull request's review threads on GitHub, once loaded. */
   threads: ReviewThread[]
@@ -16,16 +18,16 @@ type AgentPanelProps = {
 
 /**
  * Hands your open notes (and, if you like, unresolved GitHub threads) to your
- * coding agent as markdown. After it pushes, lists the notes whose lines
- * changed so you can check and resolve them, and the ones your agent resolved,
- * with what it said it did.
+ * coding agent as markdown. Lists the open notes the page doesn't show (their
+ * lines changed, or they're on another guide) so you can check and resolve
+ * them, and the ones your agent resolved, with what it said it did.
  */
-export function AgentPanel({ repo, pull, files, state, threads }: AgentPanelProps) {
+export function AgentPanel({ repo, pull, files, guideId, state, threads }: AgentPanelProps) {
   const [includeThreads, setIncludeThreads] = useState(true)
   const [message, setMessage] = useState<string | null>(null)
   const hunkIds = new Set(files.flatMap((f) => f.analysis.hunks.map((h) => h.id)))
   const open = state.notes.filter((n) => !n.resolved)
-  const moved = open.filter((n) => !isPlaced(n, hunkIds, pull.head.sha))
+  const elsewhere = open.filter((n) => !isShown(n, hunkIds, pull.head.sha, guideId))
   const byAgent = state.notes.filter((n) => n.resolved_by === "agent").reverse()
   const resolved = state.notes.length - open.length
   const unresolved = threads.filter((t) => !t.is_resolved)
@@ -119,14 +121,14 @@ export function AgentPanel({ repo, pull, files, state, threads }: AgentPanelProp
         </p>
       )}
       {state.error && <p className="text-xs text-red-600">Couldn't load your notes: {state.error}</p>}
-      {moved.length > 0 && (
+      {elsewhere.length > 0 && (
         <div className="mt-1 flex flex-col gap-1">
-          <h3 className="text-xs font-medium text-amber-700 dark:text-amber-400">Lines changed since</h3>
+          <h3 className="text-xs font-medium text-amber-700 dark:text-amber-400">Not shown on this page</h3>
           <p className="text-xs text-neutral-500">
-            These notes' lines changed in a later commit, so they're no longer in the diff. Resolve the ones that were
-            addressed; the rest stay in the next hand-off.
+            Their lines changed in a later commit, or they're on a guide other than the one shown. Resolve the ones that
+            were addressed; the rest stay in the next hand-off.
           </p>
-          {moved.map((note) => (
+          {elsewhere.map((note) => (
             <NoteCard key={note.id} note={note} baseUrl={pull.html_url}>
               <button type="button" onClick={() => state.update(note.id, { resolved: true })} className={ghostButtonClass}>
                 Resolve
@@ -162,13 +164,24 @@ export function AgentPanel({ repo, pull, files, state, threads }: AgentPanelProp
   )
 }
 
-/** A note away from its lines: where it was, what it said, and what came of it. */
+/** A note away from where it was written: where it was, what it said, and what came of it. */
 function NoteCard({ note, baseUrl, children }: { note: AgentNote; baseUrl: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1 rounded-md border border-neutral-200 p-2 dark:border-neutral-800">
-      <span className="truncate font-mono text-xs text-neutral-500" title={note.path}>
-        {note.path}:{note.start_line}
-      </span>
+      {isLineNote(note) ? (
+        <span className="truncate font-mono text-xs text-neutral-500" title={note.path}>
+          {note.path}:{note.start_line}
+        </span>
+      ) : (
+        <>
+          <span className="text-xs text-neutral-500">
+            On {guideTargetLabel(note.guide_target)} in the guide to {note.head_sha.slice(0, 7)}
+          </span>
+          <span className="line-clamp-2 border-l-2 border-neutral-300 pl-2 text-xs whitespace-pre-wrap text-neutral-500 dark:border-neutral-700">
+            {note.quote}
+          </span>
+        </>
+      )}
       <span className="line-clamp-3 text-xs whitespace-pre-wrap">{note.body}</span>
       <span className="text-xs text-neutral-500">
         {note.handed_off_sha

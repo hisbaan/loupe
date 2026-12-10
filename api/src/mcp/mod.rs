@@ -33,8 +33,8 @@ const SERVER_INSTRUCTIONS: &str = "Loupe helps people review GitHub pull request
 what deserves attention and in what order, and the problems found in it. To write a guide for the user, call \
 start_guide with the pull request, read every page of the input it returns (read_guide_input), write the guide \
 following those instructions, and send it with submit_guide. The user reads the guide in Loupe. The user can also \
-leave notes for you on a pull request's lines in Loupe: to work on them, call read_notes with the pull request, and \
-once you've addressed some, call resolve_notes with their ids.";
+leave notes for you on a pull request's lines, or on what a guide says, in Loupe: to work on them, call read_notes \
+with the pull request, and once you've addressed some, call resolve_notes with their ids.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -195,11 +195,12 @@ fn tool_definitions() -> Value {
         {
             "name": "read_notes",
             "title": "Read the user's Loupe notes",
-            "description": "Returns the user's open notes for you on a pull request's lines in Loupe, and its \
-                unresolved GitHub review threads, as markdown pinned to the pull request's head commit, with the \
-                code each one is about. Address them in the code, then resolve the notes you addressed with \
-                resolve_notes. Loupe records that you were given them, so after you push, the user can see which \
-                ones your changes touched.",
+            "description": "Returns the user's open notes for you on a pull request in Loupe, and its unresolved \
+                GitHub review threads, as markdown pinned to the pull request's head commit. A note is either on \
+                lines, shown with the code it's about, or on part of a guide to the pull request (an answer to one \
+                of its questions, say), shown with the text it's about. Address them, then resolve the notes you \
+                addressed with resolve_notes. Loupe records that you were given them, so after you push, the user \
+                can see which ones your changes touched.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

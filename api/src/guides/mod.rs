@@ -504,6 +504,32 @@ async fn load(db: &sqlx::SqlitePool, id: i64, viewer: &Viewer<'_>) -> AppResult<
     row.into_record(viewer)
 }
 
+/// A guide to this pull request that the user can see, as its head commit and
+/// JSON (any schema version), or `None`. `pull` must have been fetched with
+/// the user's own token: that's the access check for the pull request itself.
+pub async fn visible_guide_json(
+    db: &sqlx::SqlitePool,
+    user_id: i64,
+    pull: &pulls::Pull,
+    id: i64,
+) -> AppResult<Option<(String, serde_json::Value)>> {
+    let row: Option<(String, String)> = sqlx::query_as(concat!(
+        "SELECT r.head_sha, r.guide_json FROM guides r JOIN users u ON u.id = r.requested_by
+         WHERE r.id = ? AND r.repo_id = ? AND r.pr_number = ? AND ",
+        visible_guide!()
+    ))
+    .bind(id)
+    .bind(pull.repo_id()?)
+    .bind(pull.number as i64)
+    .bind(user_id)
+    .bind(&pull.user.login)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    row.map(|(head_sha, json)| Ok((head_sha, serde_json::from_str(&json).map_err(anyhow::Error::from)?)))
+        .transpose()
+}
+
 #[derive(Deserialize)]
 struct SetShared {
     shared: bool,

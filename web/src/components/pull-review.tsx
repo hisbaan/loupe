@@ -8,6 +8,7 @@ import { CommentComposer, type GitHubTarget } from "@/components/comment-compose
 import { FindingList, FindingNote } from "@/components/finding-note"
 import { GenerateControls, type GenerateAction } from "@/components/generate-controls"
 import { GuideList } from "@/components/guide-list"
+import { GuideNotes } from "@/components/guide-note"
 import { GuideOffer } from "@/components/guide-offer"
 import { GuideContents, GuideDiff } from "@/components/guide-sections"
 import { GuideSummary } from "@/components/guide-summary"
@@ -22,6 +23,8 @@ import {
   findingKey,
   findingStatus,
   hunkAt,
+  isGuideNote,
+  isLineNote,
   isPlaced,
   snippet,
   useAgentNotes,
@@ -30,7 +33,16 @@ import {
 import { guideLayout } from "@/lib/guide-layout"
 import { autoSelected, findingAnnotations, hunkNoteAnnotations, shortSha, updatableGuide } from "@/lib/guides"
 import { githubFileUrl } from "@/lib/utils"
-import type { AgentNote, AnalyzedFile, Finding, GuideRecord, LineSide, PullResponse, ReviewThread } from "@/lib/types"
+import type {
+  AnalyzedFile,
+  Finding,
+  GuideRecord,
+  GuideTarget,
+  LineAgentNote,
+  LineSide,
+  PullResponse,
+  ReviewThread,
+} from "@/lib/types"
 
 type PullReviewProps = {
   owner: string
@@ -47,7 +59,7 @@ type Note =
   | { kind: "note"; note: string }
   | { kind: "finding"; finding: Finding }
   | { kind: "thread"; thread: ReviewThread }
-  | { kind: "agent"; agentNote: AgentNote }
+  | { kind: "agent"; agentNote: LineAgentNote }
   | { kind: "draft"; draft: Draft }
 /** @pierre/diffs distributes over union metadata types, so wrap the union. */
 type Annotated = { note: Note }
@@ -121,7 +133,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
     const status = findingStatus(notes, f)
     return (status === "pending" || status === "dismissed") && findingKey(f) !== draftKey
   })
-  const placedNotes = notes.notes.filter((n) => isPlaced(n, hunkIds, pull.head.sha))
+  const placedNotes = notes.notes.filter(isLineNote).filter((n) => isPlaced(n, hunkIds, pull.head.sha))
 
   const generate =
     (basedOn?: number): GenerateAction["run"] =>
@@ -181,7 +193,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
   }
 
   /** Into your pending GitHub review, then out of your notes. */
-  async function moveToGitHub(note: AgentNote) {
+  async function moveToGitHub(note: LineAgentNote) {
     const { path, side, start_line, end_line } = note
     const failed = await discussion.write(() =>
       api.addLineComment(owner, repo, number, {
@@ -197,6 +209,22 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
     if (failed != null) return failed
     if (note.finding_key) await notes.decide(note.finding_key, "github")
     return notes.remove(note.id)
+  }
+
+  /** Your notes on part of the guide on screen, and a way to add one. */
+  function guideNotes(target: GuideTarget) {
+    if (!record) return null
+    const question = target.startsWith("question:")
+    return (
+      <GuideNotes
+        notes={notes.notes.filter(isGuideNote).filter((n) => n.guide_id === record.id && n.guide_target === target)}
+        label={question ? "Answer for your agent" : "Note for your agent"}
+        placeholder={question ? "Your answer, for your agent" : "What should your agent know about this?"}
+        baseUrl={pull.html_url}
+        state={notes}
+        add={(body) => notes.addOnGuide({ guide_id: record.id, target, body })}
+      />
+    )
   }
 
   const github = (target: Draft): GitHubTarget =>
@@ -296,7 +324,14 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
         <>
           {actions.length > 0 && <GenerateControls actions={actions} />}
           {!hasMine && <AgentGuideHint pullUrl={pull.html_url} />}
-          <AgentPanel repo={repo} pull={pull} files={files} state={notes} threads={loaded?.threads ?? []} />
+          <AgentPanel
+            repo={repo}
+            pull={pull}
+            files={files}
+            guideId={record?.id ?? null}
+            state={notes}
+            threads={loaded?.threads ?? []}
+          />
           <ChangeBreakdown guide={record?.guide ?? null} layout={layout} />
           {record && <GuideContents guide={record.guide} layout={layout} />}
           {record && <FindingList findings={findings} statusOf={(f) => findingStatus(notes, f)} empty="No findings." />}
@@ -320,6 +355,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
           files={files}
           baseUrl={pull.html_url}
           setShared={(shared) => setShared(record.id, shared)}
+          notesFor={guideNotes}
         />
       )}
       {!record && !offer && (
@@ -331,6 +367,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
         guide={record?.guide ?? null}
         layout={layout}
         baseUrl={pull.html_url}
+        sectionNotes={(index) => guideNotes(`section:${index}`)}
         annotationsFor={annotationsFor}
         renderAnnotation={renderNote}
         onAddComment={(file, range) => setDraft({ range: { path: file.filename, ...lineRange(range) } })}
