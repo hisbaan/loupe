@@ -1,7 +1,8 @@
 //! Agent notes: your private comments on a pull request's lines, handed to your
 //! coding agent as markdown (`export.rs`), copied from the browser or read by
-//! the agent over MCP. Also what you decided about a guide's findings. Every
-//! query is scoped to the requesting user; nothing here reaches GitHub.
+//! the agent over MCP. The agent can resolve them once it has addressed them.
+//! Also what you decided about a guide's findings. Every query is scoped to the
+//! requesting user; nothing here reaches GitHub.
 
 mod export;
 
@@ -24,6 +25,9 @@ use crate::{
 const MAX_BODY_CHARS: usize = 65_536;
 const MAX_PATH_CHARS: usize = 4_096;
 const MAX_SNIPPET_BYTES: usize = 32 * 1024;
+const MAX_RESOLUTION_CHARS: usize = 4_096;
+/// Notes one `resolve_notes` call can resolve.
+const MAX_RESOLVED_AT_ONCE: usize = 100;
 const MAX_KEY_CHARS: usize = 512;
 const MAX_NOTES_PER_PULL: i64 = 500;
 
@@ -51,6 +55,10 @@ struct Note {
     body: String,
     finding_key: Option<String>,
     resolved: bool,
+    /// `user` or `agent`, when resolved.
+    resolved_by: Option<String>,
+    /// What the agent said it did, if it resolved the note.
+    resolution: Option<String>,
     handed_off_sha: Option<String>,
     handed_off_at: Option<i64>,
     created_at: i64,
@@ -60,8 +68,8 @@ struct Note {
 /// A macro so queries can `concat!` onto it and stay `&'static str`.
 macro_rules! columns {
     () => {
-        "id, path, side, start_line, end_line, head_sha, hunk_id, snippet, body, finding_key, resolved,
-         handed_off_sha, handed_off_at, created_at, updated_at"
+        "id, path, side, start_line, end_line, head_sha, hunk_id, snippet, body, finding_key, resolved, resolved_by,
+         resolution, handed_off_sha, handed_off_at, created_at, updated_at"
     };
 }
 
@@ -203,8 +211,14 @@ async fn update(
 ) -> AppResult<Json<Note>> {
     let body = change.body.as_deref().map(check_body).transpose()?;
     let note: Option<Note> = sqlx::query_as(concat!(
-        "UPDATE agent_notes SET body = coalesce(?, body), resolved = coalesce(?, resolved), updated_at = unixepoch()
-         WHERE id = ? AND user_id = ?
+        // Resolving or reopening it yourself clears what your agent said; a
+        // change that leaves it as it was keeps it.
+        "UPDATE agent_notes SET body = coalesce(?1, body),
+             resolved_by = CASE WHEN ?2 IS NULL OR ?2 = resolved THEN resolved_by WHEN ?2 THEN 'user' END,
+             resolution = CASE WHEN ?2 IS NULL OR ?2 = resolved THEN resolution END,
+             resolved = coalesce(?2, resolved),
+             updated_at = unixepoch()
+         WHERE id = ?3 AND user_id = ?4
          RETURNING ",
         columns!()
     ))
@@ -259,6 +273,7 @@ async fn hand_off(
         number,
         request.include_threads,
         Some(&request.head_sha),
+        false,
     )
     .await?;
     Ok(Json(HandedOff { markdown }))
@@ -269,7 +284,9 @@ async fn hand_off(
 /// commit. With `expected_head`, refuses if the pull request has moved since.
 ///
 /// Records the hand-off on the notes, so the page can tell you which ones the
-/// agent's next push touched.
+/// agent's next push touched. With `over_mcp`, each note shows its id and the
+/// agent is told to resolve the ones it addresses with `resolve_notes`.
+#[allow(clippy::too_many_arguments)]
 pub async fn for_agent(
     state: &AppState,
     user: &CurrentUser,
@@ -278,6 +295,7 @@ pub async fn for_agent(
     number: u64,
     include_threads: bool,
     expected_head: Option<&str>,
+    over_mcp: bool,
 ) -> AppResult<String> {
     let token = github::user_token(state, user.id).await?;
     let pr = pulls::fetch_pull(state, &token, owner, repo, number).await?;
@@ -303,7 +321,7 @@ pub async fn for_agent(
         true => Some(discussion::unresolved_threads(state, &token, owner, repo, number).await?),
         false => None,
     };
-    let markdown = export::markdown(owner, repo, &pr, &notes, threads.as_ref());
+    let markdown = export::markdown(owner, repo, &pr, &notes, threads.as_ref(), over_mcp);
 
     if !notes.is_empty() {
         sqlx::query(
@@ -318,6 +336,86 @@ pub async fn for_agent(
         .await?;
     }
     Ok(markdown)
+}
+
+/// One note the agent says it has addressed.
+pub struct Resolved {
+    pub id: i64,
+    /// What it did, in a sentence or two.
+    pub resolution: Option<String>,
+}
+
+/// Your agent resolves notes it addressed (`resolve_notes` over MCP). Only open
+/// notes of yours on this pull request; you can reopen them. Returns a summary
+/// for the agent.
+pub async fn resolve_for_agent(
+    state: &AppState,
+    user: &CurrentUser,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    resolved: &[Resolved],
+) -> AppResult<String> {
+    if resolved.is_empty() {
+        return Err(AppError::BadRequest("name at least one note".into()));
+    }
+    if resolved.len() > MAX_RESOLVED_AT_ONCE {
+        return Err(AppError::BadRequest(format!(
+            "resolve at most {MAX_RESOLVED_AT_ONCE} notes at once"
+        )));
+    }
+    let mut checked = Vec::with_capacity(resolved.len());
+    for note in resolved {
+        let resolution = match note.resolution.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(text) if text.chars().count() > MAX_RESOLUTION_CHARS => {
+                return Err(AppError::BadRequest(format!(
+                    "the resolution for note {} is too long; keep it to a sentence or two",
+                    note.id
+                )));
+            }
+            Some(text) => Some(text),
+        };
+        checked.push((note.id, resolution));
+    }
+
+    let repo_id = repo_id(state, user, owner, repo, number).await?;
+    let mut tx = state.db.begin().await?;
+    let (mut done, mut skipped) = (Vec::new(), Vec::new());
+    for (id, resolution) in checked {
+        let updated = sqlx::query(
+            "UPDATE agent_notes SET resolved = 1, resolved_by = 'agent', resolution = ?, updated_at = unixepoch()
+             WHERE id = ? AND user_id = ? AND repo_id = ? AND pr_number = ? AND resolved = 0",
+        )
+        .bind(resolution)
+        .bind(id)
+        .bind(user.id)
+        .bind(repo_id)
+        .bind(number as i64)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        match updated {
+            1 => done.push(id),
+            _ => skipped.push(id),
+        }
+    }
+    tx.commit().await?;
+
+    let list = |ids: &[i64]| ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    let mut out = match done.len() {
+        0 => "Resolved no notes.".to_owned(),
+        1 => format!("Resolved note {}.", done[0]),
+        _ => format!("Resolved notes {}.", list(&done)),
+    };
+    if !skipped.is_empty() {
+        out.push_str(&format!(
+            " Not resolved, since they aren't open notes on this pull request: {}.",
+            list(&skipped)
+        ));
+    }
+    out.push_str(" The user can see what you resolved and reopen it.");
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -485,5 +583,54 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(gone, None);
+    }
+
+    /// 0012 marks the notes resolved so far as resolved by you.
+    #[tokio::test]
+    async fn resolved_migration_says_who() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in [
+            include_str!("../../migrations/0001_init.sql"),
+            include_str!("../../migrations/0002_reviews.sql"),
+            include_str!("../../migrations/0003_vault.sql"),
+            include_str!("../../migrations/0004_source_cache.sql"),
+            include_str!("../../migrations/0005_sharing.sql"),
+            include_str!("../../migrations/0006_self_reviews.sql"),
+            include_str!("../../migrations/0007_user_settings.sql"),
+            include_str!("../../migrations/0008_effort.sql"),
+            include_str!("../../migrations/0009_agent_notes.sql"),
+            include_str!("../../migrations/0010_agent_reviews.sql"),
+            include_str!("../../migrations/0011_guides.sql"),
+        ] {
+            sqlx::raw_sql(sql).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO users (id, github_id, login) VALUES (1, 1, 'a')")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_notes (id, user_id, repo_id, pr_number, path, side, start_line, end_line, head_sha,
+                                      body, resolved)
+             VALUES (5, 1, 2, 3, 'a.rs', 'new', 1, 2, 'h', 'open', 0), (6, 1, 2, 3, 'b.rs', 'old', 4, 4, 'h', 'done', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        sqlx::raw_sql(include_str!("../../migrations/0012_agent_resolved.sql"))
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let rows: Vec<(i64, bool, Option<String>)> =
+            sqlx::query_as("SELECT id, resolved, resolved_by FROM agent_notes ORDER BY id")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(rows, vec![(5, false, None), (6, true, Some("user".into()))]);
     }
 }

@@ -2,12 +2,14 @@
 //! user's own coding agent. It can write a guide to a pull request with its own
 //! model and tools: `start_guide` hands it Loupe's prompt and input,
 //! `submit_guide` takes the JSON back (see `guides/agent.rs`). And it can read
-//! the user's agent notes on a pull request with `read_notes` (`notes/`).
+//! the user's agent notes on a pull request with `read_notes`, and resolve the
+//! ones it addressed with `resolve_notes` (`notes/`).
 //!
 //! Authenticated with an agent token (`tokens.rs`), which acts as its user here
 //! and nowhere else. The tools only read the pull request (with the user's own
-//! GitHub token), store the user's own guide and record that notes were handed
-//! off; they never write to GitHub.
+//! GitHub token), store the user's own guide, record that notes were handed off
+//! and mark the user's notes resolved (which the user can undo); they never
+//! write to GitHub.
 
 mod tokens;
 
@@ -19,6 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{auth::CurrentUser, error::AppError, guides::agent, notes, state::AppState};
@@ -30,7 +33,8 @@ const SERVER_INSTRUCTIONS: &str = "Loupe helps people review GitHub pull request
 what deserves attention and in what order, and the problems found in it. To write a guide for the user, call \
 start_guide with the pull request, read every page of the input it returns (read_guide_input), write the guide \
 following those instructions, and send it with submit_guide. The user reads the guide in Loupe. The user can also \
-leave notes for you on a pull request's lines in Loupe: to work on them, call read_notes with the pull request.";
+leave notes for you on a pull request's lines in Loupe: to work on them, call read_notes with the pull request, and \
+once you've addressed some, call resolve_notes with their ids.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -191,10 +195,11 @@ fn tool_definitions() -> Value {
         {
             "name": "read_notes",
             "title": "Read the user's Loupe notes",
-            "description": "Returns the notes the user left for you on a pull request's lines in Loupe, and its \
+            "description": "Returns the user's open notes for you on a pull request's lines in Loupe, and its \
                 unresolved GitHub review threads, as markdown pinned to the pull request's head commit, with the \
-                code each one is about. Address them in the code. Loupe records that you were given them, so after \
-                you push, the user can see which ones your changes touched.",
+                code each one is about. Address them in the code, then resolve the notes you addressed with \
+                resolve_notes. Loupe records that you were given them, so after you push, the user can see which \
+                ones your changes touched.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -221,6 +226,48 @@ fn tool_definitions() -> Value {
                 "destructiveHint": false,
                 "idempotentHint": true,
                 "openWorldHint": true
+            }
+        },
+        {
+            "name": "resolve_notes",
+            "title": "Resolve the user's Loupe notes",
+            "description": "Marks notes from read_notes as resolved once you've addressed them, each with a \
+                sentence on what you did. The user sees that you resolved them and what you said, and can reopen \
+                them. Only resolve notes you actually addressed. GitHub review threads can't be resolved here.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pull_request": {
+                        "type": "string",
+                        "description": "The pull request's GitHub URL (https://github.com/owner/repo/pull/123), its \
+                            Loupe URL, or owner/repo#123."
+                    },
+                    "notes": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "integer", "description": "The note's id, from its heading." },
+                                "resolution": {
+                                    "type": "string",
+                                    "description": "What you did about it, in a sentence or two."
+                                }
+                            },
+                            "required": ["id", "resolution"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["pull_request", "notes"],
+                "additionalProperties": false
+            },
+            "annotations": {
+                "readOnlyHint": false,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
             }
         }
     ])
@@ -255,6 +302,10 @@ async fn call_tool(state: &AppState, user: &CurrentUser, name: &str, arguments: 
             let page = arguments.get("page").and_then(Value::as_u64).unwrap_or(1) as usize;
             read_notes(state, user, string("pull_request")?, include_threads, page).await
         }
+        "resolve_notes" => {
+            let notes = arguments.get("notes").ok_or("Missing the notes argument.")?;
+            resolve_notes(state, user, string("pull_request")?, notes).await
+        }
         _ => Err(format!("Unknown tool {name}.")),
     }
 }
@@ -269,15 +320,9 @@ async fn read_notes(
     let (owner, repo, number) = agent::parse_pull_request(pull_request).ok_or(
         "Give the pull request as a GitHub URL (https://github.com/owner/repo/pull/123) or as owner/repo#123.",
     )?;
-    let markdown = notes::for_agent(state, user, &owner, &repo, number, include_threads, None)
+    let markdown = notes::for_agent(state, user, &owner, &repo, number, include_threads, None, true)
         .await
-        .map_err(|err| match err {
-            AppError::Internal(_) => {
-                tracing::error!("reading notes for an agent: {err:#}");
-                "Something went wrong".to_owned()
-            }
-            other => other.to_string(),
-        })?;
+        .map_err(|err| agent_error("reading notes for an agent", err))?;
     let pages = agent::paginate(&markdown);
     let total = pages.len();
     if page == 0 || page > total {
@@ -296,4 +341,44 @@ async fn read_notes(
     out.push_str("\n\n");
     out.push_str(&pages[page - 1]);
     Ok(out)
+}
+
+#[derive(Deserialize)]
+struct ResolvedNote {
+    id: i64,
+    resolution: Option<String>,
+}
+
+async fn resolve_notes(
+    state: &AppState,
+    user: &CurrentUser,
+    pull_request: &str,
+    notes: &Value,
+) -> Result<String, String> {
+    let (owner, repo, number) = agent::parse_pull_request(pull_request).ok_or(
+        "Give the pull request as a GitHub URL (https://github.com/owner/repo/pull/123) or as owner/repo#123.",
+    )?;
+    let resolved: Vec<ResolvedNote> = serde_json::from_value(notes.clone())
+        .map_err(|_| "Give notes as a list of { id, resolution }, with the ids from read_notes.")?;
+    let resolved: Vec<notes::Resolved> = resolved
+        .into_iter()
+        .map(|n| notes::Resolved {
+            id: n.id,
+            resolution: n.resolution,
+        })
+        .collect();
+    notes::resolve_for_agent(state, user, &owner, &repo, number, &resolved)
+        .await
+        .map_err(|err| agent_error("resolving notes for an agent", err))
+}
+
+/// An error as a message for the agent; internal ones are logged, not shown.
+fn agent_error(doing: &str, err: AppError) -> String {
+    match err {
+        AppError::Internal(_) => {
+            tracing::error!("{doing}: {err:#}");
+            "Something went wrong".to_owned()
+        }
+        other => other.to_string(),
+    }
 }

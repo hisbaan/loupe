@@ -352,6 +352,10 @@ export type AgentNote = {
   /** The guide finding it was accepted from. */
   finding_key: string | null
   resolved: boolean
+  /** Who resolved it: you, or your agent once it addressed it. */
+  resolved_by: "user" | "agent" | null
+  /** What your agent said it did, if it resolved the note. */
+  resolution: string | null
   /** The head commit when it was last handed to your agent. */
   handed_off_sha: string | null
   handed_off_at: number | null

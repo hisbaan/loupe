@@ -65,7 +65,11 @@ export function AgentNoteView({ note, baseUrl, update, remove, moveToGitHub }: A
     <div className={cn(noteClass, agentNoteClass, note.resolved && "opacity-60")}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500">
         <AgentBadge />
-        {note.resolved && <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-medium dark:bg-neutral-800">Resolved</span>}
+        {note.resolved && (
+          <span className="rounded bg-neutral-100 px-1.5 py-0.5 font-medium dark:bg-neutral-800">
+            {note.resolved_by === "agent" ? "Resolved by your agent" : "Resolved"}
+          </span>
+        )}
         {note.handed_off_sha && !note.resolved && (
           <span title="Included the last time you copied your notes for your agent">
             handed off at {note.handed_off_sha.slice(0, 7)}
@@ -157,7 +161,21 @@ export function AgentNoteView({ note, baseUrl, update, remove, moveToGitHub }: A
           </Markdown>
         )
       )}
+      {note.resolved && <Resolution note={note} baseUrl={baseUrl} />}
       {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+    </div>
+  )
+}
+
+/** What your agent said it did, when it resolved a note. */
+export function Resolution({ note, baseUrl }: { note: AgentNote; baseUrl: string }) {
+  if (note.resolved_by !== "agent" || !note.resolution) return null
+  return (
+    <div className="mt-2 border-l-2 border-neutral-300 pl-2 text-sm dark:border-neutral-700">
+      <p className="text-xs font-medium text-neutral-500">What your agent did</p>
+      <Markdown baseUrl={baseUrl} links={false}>
+        {note.resolution}
+      </Markdown>
     </div>
   )
 }

@@ -1,9 +1,9 @@
-import { useState } from "react"
-import { LockIcon } from "@/components/agent-note"
+import { useState, type ReactNode } from "react"
+import { LockIcon, Resolution } from "@/components/agent-note"
 import { Link } from "@/components/link"
 import { errorMessage, ghostButtonClass, secondaryButtonClass } from "@/components/ui"
 import { isPlaced, type AgentNotesState } from "@/lib/notes"
-import type { AnalyzedFile, Pull, ReviewThread } from "@/lib/types"
+import type { AgentNote, AnalyzedFile, Pull, ReviewThread } from "@/lib/types"
 
 type AgentPanelProps = {
   repo: string
@@ -16,8 +16,9 @@ type AgentPanelProps = {
 
 /**
  * Hands your open notes (and, if you like, unresolved GitHub threads) to your
- * coding agent as markdown, and after it pushes, lists the notes whose lines
- * changed so you can check and resolve them.
+ * coding agent as markdown. After it pushes, lists the notes whose lines
+ * changed so you can check and resolve them, and the ones your agent resolved,
+ * with what it said it did.
  */
 export function AgentPanel({ repo, pull, files, state, threads }: AgentPanelProps) {
   const [includeThreads, setIncludeThreads] = useState(true)
@@ -25,6 +26,7 @@ export function AgentPanel({ repo, pull, files, state, threads }: AgentPanelProp
   const hunkIds = new Set(files.flatMap((f) => f.analysis.hunks.map((h) => h.id)))
   const open = state.notes.filter((n) => !n.resolved)
   const moved = open.filter((n) => !isPlaced(n, hunkIds, pull.head.sha))
+  const byAgent = state.notes.filter((n) => n.resolved_by === "agent").reverse()
   const resolved = state.notes.length - open.length
   const unresolved = threads.filter((t) => !t.is_resolved)
   const exported = { notes: open, threads: includeThreads ? unresolved : [] }
@@ -125,32 +127,58 @@ export function AgentPanel({ repo, pull, files, state, threads }: AgentPanelProp
             addressed; the rest stay in the next hand-off.
           </p>
           {moved.map((note) => (
-            <div key={note.id} className="flex flex-col gap-1 rounded-md border border-neutral-200 p-2 dark:border-neutral-800">
-              <span className="truncate font-mono text-xs text-neutral-500" title={note.path}>
-                {note.path}:{note.start_line}
-              </span>
-              <span className="line-clamp-3 text-xs whitespace-pre-wrap">{note.body}</span>
-              <span className="text-xs text-neutral-500">
-                {note.handed_off_sha
-                  ? `Handed off at ${note.handed_off_sha.slice(0, 7)}`
-                  : `Written on ${note.head_sha.slice(0, 7)}`}
-              </span>
-              <div className="flex gap-1">
-                <button type="button" onClick={() => state.update(note.id, { resolved: true })} className={ghostButtonClass}>
-                  Resolve
-                </button>
-                <button
-                  type="button"
-                  onClick={() => state.remove(note.id)}
-                  className={`${ghostButtonClass} hover:text-red-600 dark:hover:text-red-400`}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
+            <NoteCard key={note.id} note={note} baseUrl={pull.html_url}>
+              <button type="button" onClick={() => state.update(note.id, { resolved: true })} className={ghostButtonClass}>
+                Resolve
+              </button>
+              <button
+                type="button"
+                onClick={() => state.remove(note.id)}
+                className={`${ghostButtonClass} hover:text-red-600 dark:hover:text-red-400`}
+              >
+                Delete
+              </button>
+            </NoteCard>
           ))}
         </div>
       )}
+      {byAgent.length > 0 && (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-xs font-medium text-neutral-600 dark:text-neutral-400">
+            Resolved by your agent ({byAgent.length})
+          </summary>
+          <div className="mt-1 flex flex-col gap-1">
+            {byAgent.map((note) => (
+              <NoteCard key={note.id} note={note} baseUrl={pull.html_url}>
+                <button type="button" onClick={() => state.update(note.id, { resolved: false })} className={ghostButtonClass}>
+                  Reopen
+                </button>
+              </NoteCard>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  )
+}
+
+/** A note away from its lines: where it was, what it said, and what came of it. */
+function NoteCard({ note, baseUrl, children }: { note: AgentNote; baseUrl: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-neutral-200 p-2 dark:border-neutral-800">
+      <span className="truncate font-mono text-xs text-neutral-500" title={note.path}>
+        {note.path}:{note.start_line}
+      </span>
+      <span className="line-clamp-3 text-xs whitespace-pre-wrap">{note.body}</span>
+      <span className="text-xs text-neutral-500">
+        {note.handed_off_sha
+          ? `Handed off at ${note.handed_off_sha.slice(0, 7)}`
+          : `Written on ${note.head_sha.slice(0, 7)}`}
+      </span>
+      <div className="text-xs">
+        <Resolution note={note} baseUrl={baseUrl} />
+      </div>
+      <div className="flex gap-1">{children}</div>
     </div>
   )
 }
