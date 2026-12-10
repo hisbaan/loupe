@@ -23,16 +23,16 @@ type SectionHeaderProps = {
   guide: Guide
   /** Where relative links in the text would resolve; links are shown as text. */
   baseUrl: string
-  /** Your notes for your agent on the section, and a way to add one. */
-  notes?: ReactNode
+  /** The section's overview, with your notes for your agent on it and a way to add one. */
+  noteTarget?: (content: ReactNode) => ReactNode
 }
 
 /** A section's title and prose, above its code. */
-function SectionHeader({ layout, guide, baseUrl, notes }: SectionHeaderProps) {
+function SectionHeader({ layout, guide, baseUrl, noteTarget }: SectionHeaderProps) {
   const { section, index, slices } = layout
   const findings = findingCount(guide, layout)
   return (
-    <header className="group flex flex-col gap-2">
+    <header className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 className="text-lg font-semibold">
           <span className="mr-2 text-neutral-400">{index + 1}</span>
@@ -44,13 +44,14 @@ function SectionHeader({ layout, guide, baseUrl, notes }: SectionHeaderProps) {
           {findings > 0 && ` · ${plural(findings, "finding")}`}
         </span>
       </div>
-      <Markdown baseUrl={baseUrl} links={false} className="text-sm text-neutral-700 dark:text-neutral-300">
-        {section.overview}
-      </Markdown>
+      {(noteTarget ?? ((content: ReactNode) => content))(
+        <Markdown baseUrl={baseUrl} links={false} className="text-sm text-neutral-700 dark:text-neutral-300">
+          {section.overview}
+        </Markdown>,
+      )}
       {section.diagram && (
         <MermaidDiagram source={section.diagram.source} caption={section.diagram.caption} title={section.title} />
       )}
-      {notes && <div>{notes}</div>}
     </header>
   )
 }
@@ -60,26 +61,35 @@ type GuideDiffProps<T> = Omit<DiffColumnProps<T>, "groups" | "collapsed"> & {
   layout: GuideLayout
   /** Where relative links in model text would resolve; links are shown as text. */
   baseUrl: string
-  /** Your notes for your agent on a section (by index), and a way to add one. */
-  sectionNotes?: (index: number) => ReactNode
+  /** A section's overview (by index), with your notes for your agent on it and a way to add one. */
+  sectionNoteTarget?: (index: number, content: ReactNode) => ReactNode
 }
 
 /** The diff laid out by a guide: its sections, whatever they leave out, then what the pre-pass collapsed. */
-export function GuideDiff<T>({ guide, layout, baseUrl, sectionNotes, ...props }: GuideDiffProps<T>) {
-  return <DiffColumn groups={groups(guide, layout, baseUrl, sectionNotes)} collapsed={layout.collapsed} {...props} />
+export function GuideDiff<T>({ guide, layout, baseUrl, sectionNoteTarget, ...props }: GuideDiffProps<T>) {
+  return (
+    <DiffColumn groups={groups(guide, layout, baseUrl, sectionNoteTarget)} collapsed={layout.collapsed} {...props} />
+  )
 }
 
 function groups(
   guide: Guide | null,
   layout: GuideLayout,
   baseUrl: string,
-  sectionNotes?: (index: number) => ReactNode,
+  sectionNoteTarget?: (index: number, content: ReactNode) => ReactNode,
 ): DiffGroup[] {
   const groups: DiffGroup[] = guide
     ? layout.sections.map((s) => ({
         key: `section-${s.index}`,
         id: sectionAnchor(s.index),
-        header: <SectionHeader layout={s} guide={guide} baseUrl={baseUrl} notes={sectionNotes?.(s.index)} />,
+        header: (
+          <SectionHeader
+            layout={s}
+            guide={guide}
+            baseUrl={baseUrl}
+            noteTarget={sectionNoteTarget && ((content) => sectionNoteTarget(s.index, content))}
+          />
+        ),
         slices: s.slices,
       }))
     : []

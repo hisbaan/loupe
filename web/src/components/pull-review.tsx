@@ -1,5 +1,5 @@
 import type { DiffLineAnnotation } from "@pierre/diffs"
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { AgentGuideHint } from "@/components/agent-guide-hint"
 import { AgentNoteView } from "@/components/agent-note"
 import { AgentPanel } from "@/components/agent-panel"
@@ -8,7 +8,7 @@ import { CommentComposer, type GitHubTarget } from "@/components/comment-compose
 import { FindingList, FindingNote } from "@/components/finding-note"
 import { GenerateControls, type GenerateAction } from "@/components/generate-controls"
 import { GuideList } from "@/components/guide-list"
-import { GuideNotes } from "@/components/guide-note"
+import { GuideNoteTarget } from "@/components/guide-note"
 import { GuideOffer } from "@/components/guide-offer"
 import { GuideContents, GuideDiff } from "@/components/guide-sections"
 import { GuideSummary } from "@/components/guide-summary"
@@ -211,19 +211,21 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
     return notes.remove(note.id)
   }
 
-  /** Your notes on part of the guide on screen, and a way to add one. */
-  function guideNotes(target: GuideTarget) {
-    if (!record) return null
+  /** Part of the guide on screen, with your notes on it and a way to add one. */
+  function guideNoteTarget(target: GuideTarget, content: ReactNode) {
+    if (!record) return content
     const question = target.startsWith("question:")
     return (
-      <GuideNotes
+      <GuideNoteTarget
         notes={notes.notes.filter(isGuideNote).filter((n) => n.guide_id === record.id && n.guide_target === target)}
         label={question ? "Answer for your agent" : "Note for your agent"}
         placeholder={question ? "Your answer, for your agent" : "What should your agent know about this?"}
         baseUrl={pull.html_url}
         state={notes}
         add={(body) => notes.addOnGuide({ guide_id: record.id, target, body })}
-      />
+      >
+        {content}
+      </GuideNoteTarget>
     )
   }
 
@@ -355,7 +357,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
           files={files}
           baseUrl={pull.html_url}
           setShared={(shared) => setShared(record.id, shared)}
-          notesFor={guideNotes}
+          noteTarget={guideNoteTarget}
         />
       )}
       {!record && !offer && (
@@ -367,7 +369,7 @@ export function PullReview({ owner, repo, number, pr, discussion }: PullReviewPr
         guide={record?.guide ?? null}
         layout={layout}
         baseUrl={pull.html_url}
-        sectionNotes={(index) => guideNotes(`section:${index}`)}
+        sectionNoteTarget={(index, content) => guideNoteTarget(`section:${index}`, content)}
         annotationsFor={annotationsFor}
         renderAnnotation={renderNote}
         onAddComment={(file, range) => setDraft({ range: { path: file.filename, ...lineRange(range) } })}

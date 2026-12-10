@@ -14,12 +14,12 @@ type GuideSummaryProps = {
   baseUrl: string
   /** Shares or unshares your own agent guide; resolves to an error message, if any. */
   setShared: (shared: boolean) => Promise<string | null>
-  /** Your notes for your agent on part of the guide, and a way to add one. */
-  notesFor: (target: GuideTarget) => ReactNode
+  /** Part of the guide, with your notes for your agent on it and a way to add one. */
+  noteTarget: (target: GuideTarget, content: ReactNode) => ReactNode
 }
 
 /** The guide's overview and questions, with who made it and how. */
-export function GuideSummary({ record, files, baseUrl, setShared, notesFor }: GuideSummaryProps) {
+export function GuideSummary({ record, files, baseUrl, setShared, noteTarget }: GuideSummaryProps) {
   const { guide } = record
   const { covered, total } = coverage(record, files)
   return (
@@ -44,12 +44,14 @@ export function GuideSummary({ record, files, baseUrl, setShared, notesFor }: Gu
           the rest are under "Not in this guide".
         </p>
       )}
-      <div className="group">
-        <h2 className="mt-3 text-sm font-medium">Overview</h2>
-        <Markdown baseUrl={baseUrl} links={false} className="mt-1">
-          {guide.summary}
-        </Markdown>
-        {notesFor("summary")}
+      <h2 className="mt-3 text-sm font-medium">Overview</h2>
+      <div className="mt-1">
+        {noteTarget(
+          "summary",
+          <Markdown baseUrl={baseUrl} links={false}>
+            {guide.summary}
+          </Markdown>,
+        )}
       </div>
       {guide.questions.length > 0 && (
         <>
@@ -57,10 +59,7 @@ export function GuideSummary({ record, files, baseUrl, setShared, notesFor }: Gu
           <ul className="mt-1 list-disc pl-5 text-sm text-neutral-600 dark:text-neutral-400">
             {guide.questions.map((q, i) => (
               // By position: notes on a question are kept by its index.
-              <li key={i} className="group">
-                {q}
-                <div className="text-neutral-900 dark:text-neutral-100">{notesFor(`question:${i}`)}</div>
-              </li>
+              <li key={i}>{noteTarget(`question:${i}`, q)}</li>
             ))}
           </ul>
         </>
