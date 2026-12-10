@@ -25,6 +25,9 @@ export function ReviewColumns({ aside, children }: { aside: ReactNode; children:
   const open = wide ? openWide : narrowOpen
   const overlay = !wide && open
   const ref = useRef<HTMLElement>(null)
+  const columns = useRef<HTMLDivElement>(null)
+  // The floating toggle shows only once the review is on screen, so it doesn't sit over the page header.
+  const [inView, setInView] = useState(false)
 
   function setOpen(next: boolean) {
     if (wide) {
@@ -60,6 +63,14 @@ export function ReviewColumns({ aside, children }: { aside: ReactNode; children:
     }
   }, [overlay])
 
+  useEffect(() => {
+    const el = columns.current
+    if (wide || !el) return
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [wide])
+
   const toggle = (className: string) => (
     <button
       type="button"
@@ -90,7 +101,7 @@ export function ReviewColumns({ aside, children }: { aside: ReactNode; children:
 
   // The sidebar stays mounted while closed so it can slide out rather than vanish.
   return (
-    <div className="flex gap-6">
+    <div ref={columns} className="flex gap-6">
       {wide ? (
         // In flow: the column's width animates and the toggle rides its right edge. The contents keep their width and
         // slide under that edge, so they don't rewrap mid-animation.
@@ -115,6 +126,7 @@ export function ReviewColumns({ aside, children }: { aside: ReactNode; children:
         // Floating over the diff, so the diff gets the whole width.
         <>
           {!open &&
+            inView &&
             toggle(
               "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-20 size-11 rounded-full border-neutral-300 bg-white shadow-lg dark:border-neutral-700 dark:bg-neutral-950",
             )}
@@ -138,7 +150,8 @@ export function ReviewColumns({ aside, children }: { aside: ReactNode; children:
           </aside>
         </>
       )}
-      <div className="min-w-0 flex-1">{children}</div>
+      {/* On a narrow screen, room at the end so the floating toggle doesn't cover the last lines. */}
+      <div className={cn("min-w-0 flex-1", !wide && "pb-16")}>{children}</div>
     </div>
   )
 }
