@@ -2,6 +2,8 @@
 
 import type { DiffIndicators, LineDiffTypes, ThemeTypes } from "@pierre/diffs"
 
+import { MOCHA_DARKER } from "@/lib/themes"
+
 export type DiffSettings = {
   diffStyle: "split" | "unified"
   themeType: ThemeTypes
@@ -80,7 +82,7 @@ export const LINE_HOVER_HIGHLIGHTS: Choice<DiffSettings["lineHoverHighlight"]>[]
   { value: "both", label: "Line and number" },
 ]
 
-// The themes bundled with @pierre/diffs (Pierre's own plus Shiki's), by appearance.
+// The themes bundled with @pierre/diffs (Pierre's own plus Shiki's) and our own (`@/lib/themes`), by appearance.
 export const LIGHT_THEMES = [
   "pierre-light",
   "pierre-light-soft",
@@ -123,6 +125,7 @@ export const DARK_THEMES = [
   "catppuccin-frappe",
   "catppuccin-macchiato",
   "catppuccin-mocha",
+  MOCHA_DARKER,
   "dark-plus",
   "dracula",
   "dracula-soft",
