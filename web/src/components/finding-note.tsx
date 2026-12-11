@@ -3,7 +3,7 @@ import { useSidebarNavigate } from "@/lib/sidebar"
 import { SeverityBadge } from "@/components/severity-badge"
 import { linkButtonClass, noteClass as NOTE } from "@/components/ui"
 import { CATEGORY_LABELS, bySeverity } from "@/lib/guides"
-import type { FindingStatus } from "@/lib/notes"
+import { findingKey, type FindingStatus } from "@/lib/notes"
 import { cn, scrollToHunk } from "@/lib/utils"
 import type { Finding } from "@/lib/types"
 
@@ -28,7 +28,7 @@ type FindingNoteProps = {
 export function FindingNote({ finding, baseUrl, actions }: FindingNoteProps) {
   const dismissed = actions?.status === "dismissed"
   return (
-    <div className={cn(NOTE, dismissed && "opacity-50")}>
+    <div data-finding={findingKey(finding)} className={cn(NOTE, dismissed && "opacity-50")}>
       <div className="flex items-start gap-2">
         <SeverityBadge severity={finding.severity} />
         <span className="flex-1 font-medium">{finding.title}</span>
@@ -78,6 +78,16 @@ type FindingListProps = {
   empty: string
 }
 
+/**
+ * Scrolls to a finding's note in the diff, with the lines it's about above it,
+ * or to its file if the note isn't shown (you sent it on).
+ */
+function scrollToFinding(finding: Finding) {
+  const note = document.querySelector(`[data-finding="${CSS.escape(findingKey(finding))}"]`)
+  if (note) note.scrollIntoView({ behavior: "smooth", block: "center" })
+  else scrollToHunk(finding.hunk_id)
+}
+
 /** Every finding, most severe first; choosing one scrolls to it. */
 export function FindingList({ findings, statusOf, empty }: FindingListProps) {
   const navigate = useSidebarNavigate()
@@ -93,7 +103,7 @@ export function FindingList({ findings, statusOf, empty }: FindingListProps) {
             type="button"
             onClick={() => {
               navigate()
-              scrollToHunk(f.hunk_id)
+              scrollToFinding(f)
             }}
             className={cn(
               "flex flex-col gap-1 rounded-md p-2 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-900",
