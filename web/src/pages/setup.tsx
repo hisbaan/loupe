@@ -67,8 +67,9 @@ export function SetupPage() {
     <Page>
       <h1 className="text-2xl font-semibold">Set up Loupe</h1>
       <p className="text-sm text-neutral-500">
-        Loupe signs people in and reads pull requests through a GitHub App. This creates one for this server with
-        read-only access to code, pull requests and metadata. You'll get its credentials to put in your{" "}
+        Loupe signs people in and reads pull requests through a GitHub App. This creates one for this server that reads
+        code and writes to pull requests, so you can comment, review and mark drafts ready. GitHub needs write access
+        to code for marking drafts ready, but Loupe never changes code. You'll get its credentials to put in your{" "}
         <code className="font-mono">.env</code>.
       </p>
       <form onSubmit={submit} className="flex flex-col gap-3 text-sm">

@@ -24,7 +24,7 @@ You need Docker, a domain with HTTPS in front of port 3000, and a GitHub account
 3. Open `https://your-domain/setup`, enter the token, and create the GitHub App. GitHub sends you back with three `GITHUB_*` lines: add them to `.env` and `docker compose up -d` again.
 4. Install the app (the setup page links to it) on the accounts and organizations whose repositories you want to review. Public repositories can be read without installing it, but commenting and approving from Loupe needs the app installed.
 
-The app reads code (`contents: read`) and writes only to pull requests (`pull_requests: write`), for comments and reviews; every write is something you clicked, made with your own GitHub token. Apps created before reviews could be submitted from Loupe only asked for `pull_requests: read`: in the app's settings on GitHub, under **Permissions & events**, set **Pull requests** to **Read and write**, then accept the new permissions on each installation.
+The app writes only to pull requests (`pull_requests: write`), for comments, reviews and marking drafts ready; every write is something you clicked, made with your own GitHub token. It also asks for `contents: write`, because GitHub refuses to mark a draft ready for review without it; Loupe only ever reads code. Apps created earlier asked for less: in the app's settings on GitHub, under **Permissions & events**, set **Pull requests** and **Contents** to **Read and write**, then accept the new permissions on each installation.
 
 The image is published to `ghcr.io/hisbaan/loupe`: `latest` and version tags on each release, and `canary` when you run the workflow by hand from `main`. It runs read-only, unprivileged and within 256 MB.
 

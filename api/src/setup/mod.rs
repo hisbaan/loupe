@@ -131,10 +131,12 @@ async fn manifest(
         "callback_urls": [format!("{public_url}/auth/github/callback")],
         "public": body.public,
         "request_oauth_on_install": false,
-        // Only what Loupe needs: code is read-only; pull requests are
-        // writable so reviewers can comment, approve and request changes.
+        // Only what Loupe needs: pull requests are writable so reviewers can
+        // comment, approve and request changes. Contents is writable only
+        // because GitHub requires it to mark a draft ready for review; Loupe
+        // never writes to code.
         "default_permissions": {
-            "contents": "read",
+            "contents": "write",
             "pull_requests": "write",
             "metadata": "read",
         },
@@ -272,7 +274,7 @@ mod tests {
             "https://loupe.example.com/auth/github/callback"
         );
         assert_eq!(manifest["redirect_url"], "https://loupe.example.com/setup/callback");
-        assert_eq!(manifest["default_permissions"]["contents"], "read");
+        assert_eq!(manifest["default_permissions"]["contents"], "write");
         assert_eq!(manifest["default_permissions"]["pull_requests"], "write");
 
         // A state that wasn't issued is refused before GitHub is contacted.
