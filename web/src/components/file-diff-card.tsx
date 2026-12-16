@@ -32,6 +32,8 @@ export function FileDiffCard<T>({
 }: FileDiffCardProps<T>) {
   // null until the reader folds or unfolds it themselves.
   const [chosenFolded, setFolded] = useState<boolean | null>(null)
+  // A retained selection pins the gutter button to the previous range.
+  const [dragRange, setDragRange] = useState<SelectedLineRange | null>(null)
   const settings = useDiffSettings()
   const { file } = slice
   const patch = slicePatch(slice)
@@ -73,11 +75,15 @@ export function FileDiffCard<T>({
       ) : (
         <FileDiff<T, undefined>
           fileDiff={diff}
+          selectedLines={dragRange}
           options={{
             ...diffViewOptions(settings),
             collapsed: folded,
             enableGutterUtility: onAddComment != null,
             onGutterUtilityClick: onAddComment,
+            onLineSelectionStart: setDragRange,
+            onLineSelectionChange: setDragRange,
+            onLineSelectionEnd: () => setDragRange(null),
           }}
           lineAnnotations={annotations}
           renderHeaderPrefix={() => (
