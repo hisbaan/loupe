@@ -17,8 +17,9 @@ use crate::{
     pulls::{AnalyzedFile, PullResponse},
 };
 
-/// Builds the markdown. `notes` are the open ones, oldest first. With
-/// `over_mcp`, notes show their ids and the agent is told to resolve them.
+/// Builds the markdown. `notes` are the open ones, oldest first, each headed
+/// by its number on the pull request. With `over_mcp`, the agent is told to
+/// resolve them by those numbers.
 pub fn markdown(
     owner: &str,
     repo: &str,
@@ -54,8 +55,8 @@ pub fn markdown(
     });
     if over_mcp && !notes.is_empty() {
         intro.push(
-            "Once you've addressed a note, call resolve_notes with its id (in its heading) and a sentence on what you \
-             did, so the user can check it. Leave notes you didn't address open. Review threads from GitHub can't be \
+            "Once you've addressed a note, call resolve_notes with its number (in its heading) and a sentence on what \
+             you did, so the user can check it. Leave notes you didn't address open. Review threads from GitHub can't be \
              resolved here."
                 .to_owned(),
         );
@@ -65,14 +66,8 @@ pub fn markdown(
         intro.join("\n"),
     ];
 
-    let mut n = 0;
     for note in notes {
-        n += 1;
-        let id = if over_mcp {
-            format!(" (id {})", note.id)
-        } else {
-            String::new()
-        };
+        let n = note.number;
         let section = match note.anchor() {
             Anchor::Lines {
                 path,
@@ -97,7 +92,7 @@ pub fn markdown(
                         short_sha(&note.head_sha)
                     ));
                 }
-                let mut section = vec![format!("## {n}. Note{id}"), location];
+                let mut section = vec![format!("## Note {n}"), location];
                 section.extend(code.map(|code| fence(&code, path)));
                 section.push(note.body.clone());
                 section
@@ -109,7 +104,7 @@ pub fn markdown(
                     false => format!("an earlier commit, `{}`", short_sha(&note.head_sha)),
                 };
                 vec![
-                    format!("## {n}. Note on the guide{id}"),
+                    format!("## Note {n}, on the guide"),
                     format!(
                         "- **About:** {about}, in the guide to {commit}. It's quoted below as the guide wrote it, for \
                          context; the note after it is the user's."
@@ -122,8 +117,8 @@ pub fn markdown(
         parts.push(section.join("\n\n"));
     }
 
-    for thread in open_threads {
-        n += 1;
+    for (n, thread) in open_threads.iter().enumerate() {
+        let n = n + 1;
         let code = thread.line.and_then(|line| {
             let start = thread.start_line.unwrap_or(line);
             snippet(
@@ -139,7 +134,7 @@ pub fn markdown(
             ""
         };
         let mut section = vec![
-            format!("## {n}. Review thread on GitHub"),
+            format!("## Review thread {n} on GitHub"),
             format!("- **Where:** `{}`{outdated}", thread_location(thread)),
         ];
         section.extend(code.map(|code| fence(&code, &thread.path)));
@@ -159,7 +154,7 @@ pub fn markdown(
     if threads.is_some_and(|t| t.truncated) {
         parts.push("_This pull request has more review threads on GitHub than Loupe read; check it there too._".into());
     }
-    if n == 0 {
+    if notes.is_empty() && open_threads.is_empty() {
         parts.push("_Nothing to address._".into());
     }
     parts.join("\n\n") + "\n"
@@ -362,9 +357,10 @@ mod tests {
         }
     }
 
-    fn guide_note(id: i64, head_sha: &str) -> Note {
+    fn guide_note(number: i64, head_sha: &str) -> Note {
         Note {
-            id,
+            id: number + 100,
+            number,
             path: None,
             side: None,
             start_line: None,
@@ -388,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_ids_only_over_mcp() {
+    fn heads_notes_by_number() {
         let head = "a".repeat(40);
         let note = Note {
             path: Some("a.rs".into()),
@@ -399,17 +395,18 @@ mod tests {
             guide_target: None,
             quote: None,
             body: "Rename this.".into(),
-            ..guide_note(42, &head)
+            ..guide_note(4, &head)
         };
         let pr = pull_response(&head);
 
         let copied = markdown("o", "r", &pr, std::slice::from_ref(&note), None, false);
-        assert!(copied.contains("## 1. Note\n"));
+        assert!(copied.contains("## Note 4\n"));
         assert!(!copied.contains("resolve_notes"));
 
         let mcp = markdown("o", "r", &pr, std::slice::from_ref(&note), None, true);
-        assert!(mcp.contains("## 1. Note (id 42)\n"));
-        assert!(mcp.contains("call resolve_notes with its id"));
+        assert!(mcp.contains("## Note 4\n"));
+        assert!(!mcp.contains("104"));
+        assert!(mcp.contains("call resolve_notes with its number"));
     }
 
     #[test]
@@ -417,10 +414,10 @@ mod tests {
         let head = "a".repeat(40);
         let earlier = "c".repeat(40);
         let pr = pull_response(&head);
-        let notes = [guide_note(42, &head), guide_note(43, &earlier)];
+        let notes = [guide_note(2, &head), guide_note(5, &earlier)];
 
         let copied = markdown("o", "r", &pr, &notes, None, false);
-        assert!(copied.contains("## 1. Note on the guide\n"));
+        assert!(copied.contains("## Note 2, on the guide\n"));
         assert!(
             copied.contains("a question the guide asks the pull request's author, in the guide to the head commit")
         );
@@ -429,8 +426,8 @@ mod tests {
         assert!(!copied.contains("resolve_notes"));
 
         let mcp = markdown("o", "r", &pr, &notes, None, true);
-        assert!(mcp.contains("## 1. Note on the guide (id 42)"));
-        assert!(mcp.contains("## 2. Note on the guide (id 43)"));
-        assert!(mcp.contains("call resolve_notes with its id"));
+        assert!(mcp.contains("## Note 2, on the guide\n"));
+        assert!(mcp.contains("## Note 5, on the guide\n"));
+        assert!(mcp.contains("call resolve_notes with its number"));
     }
 }

@@ -339,6 +339,8 @@ export type GuideProgress = JobProgress<GuideRecord>
 // part of a guide.
 type AgentNoteBase = {
   id: number
+  /** 1, 2, 3... among your notes on this pull request, never reused; what your agent calls it. */
+  number: number
   /** The commit the lines refer to, or that the guide was written for. */
   head_sha: string
   body: string

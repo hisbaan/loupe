@@ -50,6 +50,9 @@ pub fn routes() -> Router<AppState> {
 #[derive(Debug, Serialize, sqlx::FromRow)]
 struct Note {
     id: i64,
+    /// 1, 2, 3... among your notes on this pull request, never reused: what
+    /// you and your agent call it.
+    number: i64,
     path: Option<String>,
     /// `new` or `old`.
     side: Option<String>,
@@ -120,7 +123,7 @@ impl Note {
 /// A macro so queries can `concat!` onto it and stay `&'static str`.
 macro_rules! columns {
     () => {
-        "id, path, side, start_line, end_line, head_sha, hunk_id, snippet, body, finding_key, guide_id, guide_target,
+        "id, number, path, side, start_line, end_line, head_sha, hunk_id, snippet, body, finding_key, guide_id, guide_target,
          quote, resolved, resolved_by, resolution, handed_off_sha, handed_off_at, created_at, updated_at"
     };
 }
@@ -286,16 +289,19 @@ async fn create(
     let repo_id = repo_id(&state, &user, &owner, &repo, number).await?;
     check_room(&state, user.id, repo_id, number).await?;
 
+    let mut tx = state.db.begin().await?;
+    let note_number = next_number(&mut tx, user.id, repo_id, number).await?;
     let note: Note = sqlx::query_as(concat!(
-        "INSERT INTO agent_notes (user_id, repo_id, pr_number, path, side, start_line, end_line, head_sha, hunk_id,
-                                  snippet, body, finding_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO agent_notes (user_id, repo_id, pr_number, number, path, side, start_line, end_line, head_sha,
+                                  hunk_id, snippet, body, finding_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING ",
         columns!()
     ))
     .bind(user.id)
     .bind(repo_id)
     .bind(number as i64)
+    .bind(note_number)
     .bind(&new.path)
     .bind(&new.side)
     .bind(new.start_line)
@@ -305,9 +311,25 @@ async fn create(
     .bind(&new.snippet)
     .bind(body)
     .bind(finding_key)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(note))
+}
+
+/// The next note number on a pull request; never one given out before, even
+/// if that note was deleted.
+async fn next_number(conn: &mut sqlx::SqliteConnection, user_id: i64, repo_id: i64, number: u64) -> AppResult<i64> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO agent_note_numbers (user_id, repo_id, pr_number, last_number) VALUES (?, ?, ?, 1)
+         ON CONFLICT (user_id, repo_id, pr_number) DO UPDATE SET last_number = last_number + 1
+         RETURNING last_number",
+    )
+    .bind(user_id)
+    .bind(repo_id)
+    .bind(number as i64)
+    .fetch_one(conn)
+    .await?)
 }
 
 async fn check_room(state: &AppState, user_id: i64, repo_id: i64, number: u64) -> AppResult<()> {
@@ -353,22 +375,26 @@ async fn create_on_guide(
     let repo_id = pull.repo_id()?;
     check_room(&state, user.id, repo_id, number).await?;
 
+    let mut tx = state.db.begin().await?;
+    let note_number = next_number(&mut tx, user.id, repo_id, number).await?;
     let note: Note = sqlx::query_as(concat!(
-        "INSERT INTO agent_notes (user_id, repo_id, pr_number, head_sha, body, guide_id, guide_target, quote)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO agent_notes (user_id, repo_id, pr_number, number, head_sha, body, guide_id, guide_target, quote)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING ",
         columns!()
     ))
     .bind(user.id)
     .bind(repo_id)
     .bind(number as i64)
+    .bind(note_number)
     .bind(&head_sha)
     .bind(body)
     .bind(new.guide_id)
     .bind(target.key())
     .bind(quote)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(note))
 }
 
@@ -459,8 +485,8 @@ async fn hand_off(
 /// commit. With `expected_head`, refuses if the pull request has moved since.
 ///
 /// Records the hand-off on the notes, so the page can tell you which ones the
-/// agent's next push touched. With `over_mcp`, each note shows its id and the
-/// agent is told to resolve the ones it addresses with `resolve_notes`.
+/// agent's next push touched. With `over_mcp`, the agent is told to resolve
+/// the ones it addresses with `resolve_notes`, by their numbers.
 #[allow(clippy::too_many_arguments)]
 pub async fn for_agent(
     state: &AppState,
@@ -515,7 +541,8 @@ pub async fn for_agent(
 
 /// One note the agent says it has addressed.
 pub struct Resolved {
-    pub id: i64,
+    /// The note's number on the pull request, from `read_notes`.
+    pub number: i64,
     /// What it did, in a sentence or two.
     pub resolution: Option<String>,
 }
@@ -546,24 +573,24 @@ pub async fn resolve_for_agent(
             Some(text) if text.chars().count() > MAX_RESOLUTION_CHARS => {
                 return Err(AppError::BadRequest(format!(
                     "the resolution for note {} is too long; keep it to a sentence or two",
-                    note.id
+                    note.number
                 )));
             }
             Some(text) => Some(text),
         };
-        checked.push((note.id, resolution));
+        checked.push((note.number, resolution));
     }
 
     let repo_id = repo_id(state, user, owner, repo, number).await?;
     let mut tx = state.db.begin().await?;
     let (mut done, mut skipped) = (Vec::new(), Vec::new());
-    for (id, resolution) in checked {
+    for (note_number, resolution) in checked {
         let updated = sqlx::query(
             "UPDATE agent_notes SET resolved = 1, resolved_by = 'agent', resolution = ?, updated_at = unixepoch()
-             WHERE id = ? AND user_id = ? AND repo_id = ? AND pr_number = ? AND resolved = 0",
+             WHERE number = ? AND user_id = ? AND repo_id = ? AND pr_number = ? AND resolved = 0",
         )
         .bind(resolution)
-        .bind(id)
+        .bind(note_number)
         .bind(user.id)
         .bind(repo_id)
         .bind(number as i64)
@@ -571,13 +598,13 @@ pub async fn resolve_for_agent(
         .await?
         .rows_affected();
         match updated {
-            1 => done.push(id),
-            _ => skipped.push(id),
+            1 => done.push(note_number),
+            _ => skipped.push(note_number),
         }
     }
     tx.commit().await?;
 
-    let list = |ids: &[i64]| ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    let list = |numbers: &[i64]| numbers.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
     let mut out = match done.len() {
         0 => "Resolved no notes.".to_owned(),
         1 => format!("Resolved note {}.", done[0]),
@@ -934,5 +961,70 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    /// 0014 numbers each pull request's notes in the order they were written,
+    /// and a number is never given out again once its note is deleted.
+    #[tokio::test]
+    async fn numbers_notes_per_pull_request() {
+        let db = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in [
+            include_str!("../../migrations/0001_init.sql"),
+            include_str!("../../migrations/0002_reviews.sql"),
+            include_str!("../../migrations/0003_vault.sql"),
+            include_str!("../../migrations/0004_source_cache.sql"),
+            include_str!("../../migrations/0005_sharing.sql"),
+            include_str!("../../migrations/0006_self_reviews.sql"),
+            include_str!("../../migrations/0007_user_settings.sql"),
+            include_str!("../../migrations/0008_effort.sql"),
+            include_str!("../../migrations/0009_agent_notes.sql"),
+            include_str!("../../migrations/0010_agent_reviews.sql"),
+            include_str!("../../migrations/0011_guides.sql"),
+            include_str!("../../migrations/0012_agent_resolved.sql"),
+            include_str!("../../migrations/0013_guide_notes.sql"),
+        ] {
+            sqlx::raw_sql(sql).execute(&db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO users (id, github_id, login) VALUES (1, 1, 'a'), (2, 2, 'b')")
+            .execute(&db)
+            .await
+            .unwrap();
+        // Two pull requests of user 1's, one of user 2's, written out of id order.
+        sqlx::query(
+            "INSERT INTO agent_notes (id, user_id, repo_id, pr_number, head_sha, body, guide_target, quote, created_at)
+             VALUES (10, 1, 9, 3, 'h', 'second', 'summary', 'q', 20),
+                    (11, 1, 9, 3, 'h', 'first', 'summary', 'q', 10),
+                    (12, 2, 9, 3, 'h', 'theirs', 'summary', 'q', 15),
+                    (13, 1, 9, 4, 'h', 'other pr', 'summary', 'q', 30),
+                    (14, 1, 9, 3, 'h', 'third', 'summary', 'q', 40)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        sqlx::raw_sql(include_str!("../../migrations/0014_note_numbers.sql"))
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT id, number FROM agent_notes ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(rows, vec![(10, 2), (11, 1), (12, 1), (13, 1), (14, 3)]);
+
+        sqlx::query("DELETE FROM agent_notes WHERE id = 14")
+            .execute(&db)
+            .await
+            .unwrap();
+        let mut conn = db.acquire().await.unwrap();
+        assert_eq!(next_number(&mut conn, 1, 9, 3).await.unwrap(), 4);
+        assert_eq!(next_number(&mut conn, 1, 9, 3).await.unwrap(), 5);
+        assert_eq!(next_number(&mut conn, 2, 9, 3).await.unwrap(), 2);
+        assert_eq!(next_number(&mut conn, 1, 9, 5).await.unwrap(), 1);
     }
 }

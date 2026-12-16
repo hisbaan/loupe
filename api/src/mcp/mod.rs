@@ -34,7 +34,7 @@ what deserves attention and in what order, and the problems found in it. To writ
 start_guide with the pull request, read every page of the input it returns (read_guide_input), write the guide \
 following those instructions, and send it with submit_guide. The user reads the guide in Loupe. The user can also \
 leave notes for you on a pull request's lines, or on what a guide says, in Loupe: to work on them, call read_notes \
-with the pull request, and once you've addressed some, call resolve_notes with their ids.";
+with the pull request, and once you've addressed some, call resolve_notes with their numbers.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -250,13 +250,13 @@ fn tool_definitions() -> Value {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "id": { "type": "integer", "description": "The note's id, from its heading." },
+                                "number": { "type": "integer", "description": "The note's number, from its heading." },
                                 "resolution": {
                                     "type": "string",
                                     "description": "What you did about it, in a sentence or two."
                                 }
                             },
-                            "required": ["id", "resolution"],
+                            "required": ["number", "resolution"],
                             "additionalProperties": false
                         }
                     }
@@ -346,7 +346,7 @@ async fn read_notes(
 
 #[derive(Deserialize)]
 struct ResolvedNote {
-    id: i64,
+    number: i64,
     resolution: Option<String>,
 }
 
@@ -360,11 +360,11 @@ async fn resolve_notes(
         "Give the pull request as a GitHub URL (https://github.com/owner/repo/pull/123) or as owner/repo#123.",
     )?;
     let resolved: Vec<ResolvedNote> = serde_json::from_value(notes.clone())
-        .map_err(|_| "Give notes as a list of { id, resolution }, with the ids from read_notes.")?;
+        .map_err(|_| "Give notes as a list of { number, resolution }, with the numbers from read_notes.")?;
     let resolved: Vec<notes::Resolved> = resolved
         .into_iter()
         .map(|n| notes::Resolved {
-            id: n.id,
+            number: n.number,
             resolution: n.resolution,
         })
         .collect();
