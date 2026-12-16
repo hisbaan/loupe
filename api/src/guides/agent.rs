@@ -35,6 +35,10 @@ const TOTAL: usize = 50;
 /// Characters per page, so each tool result stays well inside what agents
 /// accept from one MCP call.
 const PAGE_CHARS: usize = 40_000;
+/// Cap on a guide's input, about 25 pages. Higher than for Loupe's own guides,
+/// which send it all in one request; this one keeps it within what an agent can
+/// take in, and bounds what [`Pending`] holds in memory.
+const MAX_INPUT_CHARS: usize = 1_000_000;
 /// Submissions per started guide: the agent repairs its own answers, but not
 /// forever.
 const MAX_ATTEMPTS: u32 = 5;
@@ -175,12 +179,8 @@ pub async fn start(state: &AppState, user: &CurrentUser, pull_request: &str) -> 
             tracing::warn!("reading the pull request's stack: {err}");
             None
         });
-    let mut prompt = prompt::build(&pr, None, stack.as_ref()).map_err(|chars| {
-        format!(
-            "This pull request is too large for a single-pass guide ({chars} characters of diff, limit {}).",
-            prompt::MAX_INPUT_CHARS
-        )
-    })?;
+    let mut prompt = prompt::build(&pr, None, stack.as_ref());
+    prompt.check_size(MAX_INPUT_CHARS)?;
     if prompt.hunks.is_empty() {
         return Err(
             "Nothing to guide: every change is minor (imports, lockfiles, generated files and the like).".into(),

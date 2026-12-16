@@ -365,7 +365,7 @@ mod tests {
 
     fn setup() -> (PullResponse, Prompt, String) {
         let pr = pr(vec![file("src/a.rs", "@@ -10,2 +10,3 @@\n keep\n-old\n+new\n+more\n")]);
-        let prompt = prompt::build(&pr, None, None).unwrap();
+        let prompt = prompt::build(&pr, None, None);
         let id = prompt.hunks[0].clone();
         (pr, prompt, id)
     }
@@ -394,7 +394,7 @@ mod tests {
             file("a.rs", "@@ -1 +1 @@\n-old_a\n+new_a\n"),
             file("b.rs", "@@ -1 +1 @@\n-old_b\n+new_b\n"),
         ]);
-        let prompt = prompt::build(&pr, None, None).unwrap();
+        let prompt = prompt::build(&pr, None, None);
         let (a, b) = (prompt.hunks[0].clone(), prompt.hunks[1].clone());
         (pr, prompt, a, b)
     }
@@ -518,7 +518,7 @@ mod tests {
             summary: "s",
             carried: &carried,
         };
-        let prompt = prompt::build(&pr, Some(&previous), None).unwrap();
+        let prompt = prompt::build(&pr, Some(&previous), None);
         // The model can't add findings or notes to the unchanged hunk.
         let raw = output(
             vec![section(&[&changed, &unchanged])],

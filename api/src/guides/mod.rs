@@ -351,12 +351,8 @@ impl Job {
                 None
             });
 
-        let prompt = prompt::build(&pr, previous.as_ref(), stack.as_ref()).map_err(|chars| {
-            format!(
-                "This pull request is too large for a single-pass guide ({chars} characters of diff, limit {}).",
-                prompt::MAX_INPUT_CHARS
-            )
-        })?;
+        let prompt = prompt::build(&pr, previous.as_ref(), stack.as_ref());
+        prompt.check_size(prompt::MAX_INPUT_CHARS)?;
         if prompt.hunks.is_empty() {
             return Err(
                 "Nothing to guide: every change is minor (imports, lockfiles, generated files and the like).".into(),

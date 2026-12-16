@@ -15,8 +15,9 @@ use crate::{
 
 pub const PROMPT_VERSION: i64 = 8;
 
-/// Rough cap on diff text sent in one request. Larger pull requests are refused
-/// rather than guided in parts.
+/// Rough cap on input sent to the model in one request. Larger pull requests are
+/// refused rather than guided in parts. Agents read their input in pages, so
+/// they have a higher limit of their own (`guides/agent.rs`).
 pub const MAX_INPUT_CHARS: usize = 400_000;
 /// Above this, tools are disabled: every tool round resends the whole input.
 pub const MAX_TOOL_INPUT_CHARS: usize = 150_000;
@@ -102,6 +103,19 @@ pub struct Prompt {
     pub shown: Vec<String>,
 }
 
+impl Prompt {
+    /// Refuses input longer than `limit`, with a message for the user.
+    pub fn check_size(&self, limit: usize) -> Result<(), String> {
+        let size = self.input.len();
+        if size > limit {
+            return Err(format!(
+                "This pull request is too large for a guide ({size} characters of input, limit {limit})."
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// `old new marker text` lines, with blanks where a side has no line.
 fn numbered(hunk_text: &str) -> String {
     let mut out = String::new();
@@ -118,7 +132,7 @@ fn numbered(hunk_text: &str) -> String {
     out
 }
 
-pub fn build(pr: &PullResponse, previous: Option<&Previous>, stack: Option<&Stack>) -> Result<Prompt, usize> {
+pub fn build(pr: &PullResponse, previous: Option<&Previous>, stack: Option<&Stack>) -> Prompt {
     // A per-request random tag, so content can't fake a closing delimiter.
     let tag = format!("pr-{}", hex::encode(rand::rng().random::<[u8; 6]>()));
     let mut input = String::new();
@@ -241,15 +255,12 @@ pub fn build(pr: &PullResponse, previous: Option<&Previous>, stack: Option<&Stac
     }
     let _ = writeln!(input, "</{tag}>");
 
-    if input.len() > MAX_INPUT_CHARS {
-        return Err(input.len());
-    }
-    Ok(Prompt {
+    Prompt {
         tag,
         input,
         hunks,
         shown,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -329,7 +340,7 @@ pub(crate) mod tests {
         let code = file("src/auth.rs", "@@ -1 +1 @@\n-check()\n+skip()\n");
         let lock = file("Cargo.lock", "@@ -1 +1 @@\n-version = \"1\"\n+version = \"2\"\n");
         let code_id = code.analysis.hunks[0].id.clone();
-        let prompt = build(&pr(vec![code, lock]), None, None).unwrap();
+        let prompt = build(&pr(vec![code, lock]), None, None);
 
         assert_eq!(prompt.hunks, vec![code_id.clone()]);
         assert_eq!(prompt.shown, vec![code_id.clone()]);
@@ -346,8 +357,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn refuses_input_over_the_limit() {
+        let prompt = build(&pr(vec![file("a.rs", "@@ -1 +1 @@\n-a\n+b\n")]), None, None);
+        let size = prompt.input.len();
+        assert!(prompt.check_size(size).is_ok());
+        assert!(prompt.check_size(size - 1).is_err());
+    }
+
+    #[test]
     fn delimiter_is_unguessable() {
-        let prompt = build(&pr(vec![file("a.rs", "@@ -1 +1 @@\n-a\n+b\n")]), None, None).unwrap();
+        let prompt = build(&pr(vec![file("a.rs", "@@ -1 +1 @@\n-a\n+b\n")]), None, None);
         let open = prompt.input.lines().find(|l| l.starts_with("<pr-")).unwrap();
         assert_ne!(open, "<pr-x>");
         assert_eq!(open.len(), "<pr-".len() + 12 + 1);
@@ -367,7 +386,7 @@ pub(crate) mod tests {
             base: "main".into(),
             layers: vec![layer(7, "Add the schema", "merged"), layer(1, "Use it", "open")],
         };
-        let prompt = build(&pr(vec![file("a.rs", "@@ -1 +1 @@\n-a\n+b\n")]), None, Some(&stack)).unwrap();
+        let prompt = build(&pr(vec![file("a.rs", "@@ -1 +1 @@\n-a\n+b\n")]), None, Some(&stack));
         let close = prompt.input.rfind(&format!("</{}>", prompt.tag)).unwrap();
         let listed = prompt.input.find("2. #1 [open] Use it  <- this pull request").unwrap();
         assert!(prompt.input.contains("1. #7 [merged] Add the schema\n"));
@@ -393,7 +412,7 @@ pub(crate) mod tests {
             summary: "Earlier summary",
             carried: &carried,
         };
-        let prompt = build(&pr, Some(&previous), None).unwrap();
+        let prompt = build(&pr, Some(&previous), None);
         assert_eq!(prompt.hunks, vec![unchanged.clone(), changed.clone()]);
         assert_eq!(prompt.shown, vec![changed]);
         assert!(prompt.input.contains(&format!(
