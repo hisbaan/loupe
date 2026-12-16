@@ -1,7 +1,8 @@
 import type { DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs"
-import { PatchDiff } from "@pierre/diffs/react"
-import { useState, type ReactNode } from "react"
+import { FileDiff } from "@pierre/diffs/react"
+import { useMemo, useState, type ReactNode } from "react"
 import { diffViewOptions } from "@/lib/diff-settings"
+import { parseDiff } from "@/lib/grammar-context"
 import { KIND_LABELS, sliceHunks, slicePatch, type FileSlice } from "@/lib/patch"
 import { useDiffSettings } from "@/lib/settings"
 import { cn } from "@/lib/utils"
@@ -34,6 +35,7 @@ export function FileDiffCard<T>({
   const settings = useDiffSettings()
   const { file } = slice
   const patch = slicePatch(slice)
+  const diff = useMemo(() => (patch == null ? null : parseDiff(patch)), [patch])
   const hunks = sliceHunks(slice)
   const notes = hunks.flatMap((h) => h.notes)
   // Minor changes start folded, unless that would hide a comment.
@@ -61,7 +63,7 @@ export function FileDiffCard<T>({
         </div>
       )}
 
-      {patch == null ? (
+      {diff == null ? (
         <div className="px-4 py-3 text-sm">
           <span className="font-mono">{file.filename}</span>
           <span className="ml-2 text-neutral-500">
@@ -69,8 +71,8 @@ export function FileDiffCard<T>({
           </span>
         </div>
       ) : (
-        <PatchDiff<T, undefined>
-          patch={patch}
+        <FileDiff<T, undefined>
+          fileDiff={diff}
           options={{
             ...diffViewOptions(settings),
             collapsed: folded,

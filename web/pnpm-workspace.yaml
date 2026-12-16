@@ -1,0 +1,2 @@
+patchedDependencies:
+  '@pierre/diffs@1.6.4': patches/@pierre__diffs@1.6.4.patch

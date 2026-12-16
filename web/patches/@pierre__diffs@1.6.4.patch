@@ -1,0 +1,65 @@
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index f3d9e32eb903585c526b4d22906e31d70b3f2824..b7006fc0dfbd902dd2ee953feaf19c50c99445c2 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -199,6 +199,11 @@ interface Hunk {
+   hunkContext?: string;
+   /** Raw hunk header string (e.g., `@@ -1,5 +1,7 @@`). */
+   hunkSpecs?: string;
++  /**
++   * Code to read before each side of the hunk when it's highlighted without the
++   * rest of its file, to put the grammar in the right state. Not rendered.
++   */
++  grammarContext?: { additions?: string; deletions?: string };
+   /**
+    * Starting line index for this hunk when rendered in split (side-by-side)
+    * view.
+diff --git a/dist/utils/renderDiffWithHighlighter.js b/dist/utils/renderDiffWithHighlighter.js
+index a067dd165f11393427e1891533eb6537621a2cf9..8ad1458c991a720c8fcedf6f95e5cd68ac88169e 100644
+--- a/dist/utils/renderDiffWithHighlighter.js
++++ b/dist/utils/renderDiffWithHighlighter.js
+@@ -96,7 +96,7 @@ function renderDiffWithHighlighter(diff, highlighter, options, { forcePlainText,
+ 			}
+ 		}
+ 	});
+-	for (const bucket of buckets.values()) {
++	for (const [bucketIndex, bucket] of buckets) {
+ 		if (bucket.deletionContent.length === 0 && bucket.additionContent.length === 0) continue;
+ 		const deletionFile = {
+ 			name: diff.prevName ?? diff.name,
+@@ -113,6 +113,7 @@ function renderDiffWithHighlighter(diff, highlighter, options, { forcePlainText,
+ 			additionFile,
+ 			additionInfo: bucket.additionInfo,
+ 			additionDecorations: bucket.additionDecorations,
++			grammarContext: shouldGroupAll ? void 0 : diff.hunks[bucketIndex]?.grammarContext,
+ 			highlighter,
+ 			options,
+ 			languageOverride: forcePlainText ? "text" : diff.lang,
+@@ -267,10 +268,13 @@ function createBucket() {
+ 		additionSegments: []
+ 	};
+ }
+-function renderTwoFiles({ lazyLineAST, deletionFile, additionFile, deletionInfo, additionInfo, highlighter, deletionDecorations, additionDecorations, languageOverride, options: { theme, useTokenTransformer, tokenizeMaxLineLength } }) {
+-	const renderFile = (file, lineInfo, decorations) => {
++function renderTwoFiles({ lazyLineAST, deletionFile, additionFile, deletionInfo, additionInfo, highlighter, deletionDecorations, additionDecorations, grammarContext, languageOverride, options: { theme, useTokenTransformer, tokenizeMaxLineLength } }) {
++	const renderFile = (file, lineInfo, decorations, grammarContextCode) => {
+ 		if (file.contents === "") return [];
+-		return renderTokenLines(highlighter.codeToTokens(cleanLastNewline(file.contents), getTokenOptions(languageOverride ?? getFiletypeFromFileName(file.name), theme, tokenizeMaxLineLength)).tokens, {
++		return renderTokenLines(highlighter.codeToTokens(cleanLastNewline(file.contents), {
++			...getTokenOptions(languageOverride ?? getFiletypeFromFileName(file.name), theme, tokenizeMaxLineLength),
++			grammarContextCode
++		}).tokens, {
+ 			state: { lineInfo },
+ 			useTokenTransformer,
+ 			decorations,
+@@ -279,8 +283,8 @@ function renderTwoFiles({ lazyLineAST, deletionFile, additionFile, deletionInfo,
+ 		});
+ 	};
+ 	return {
+-		deletionLines: renderFile(deletionFile, deletionInfo, deletionDecorations),
+-		additionLines: renderFile(additionFile, additionInfo, additionDecorations)
++		deletionLines: renderFile(deletionFile, deletionInfo, deletionDecorations, grammarContext?.deletions),
++		additionLines: renderFile(additionFile, additionInfo, additionDecorations, grammarContext?.additions)
+ 	};
+ }
+ //#endregion

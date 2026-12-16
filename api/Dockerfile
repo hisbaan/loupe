@@ -3,7 +3,8 @@
 FROM node:24-slim AS web
 WORKDIR /src/web
 RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+COPY web/patches ./patches
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm build
