@@ -22,11 +22,11 @@ export function HomePage() {
     })
   }, [])
 
-  if (me === undefined) return <Layout>{null}</Layout>
+  if (me === undefined) return <Layout title="Pull requests">{null}</Layout>
 
   if (me === null && !configured) {
     return (
-      <Layout>
+      <Layout title="Setup">
         <div className="mx-auto mt-24 max-w-md text-center">
           <h1 className="text-2xl font-semibold">Loupe isn't set up yet</h1>
           <p className="mt-2 text-neutral-500">
@@ -43,7 +43,7 @@ export function HomePage() {
 
   if (me === null) {
     return (
-      <Layout>
+      <Layout title="Sign in">
         <div className="mx-auto mt-24 max-w-md text-center">
           <h1 className="text-2xl font-semibold">Guided pull request reviews</h1>
           <p className="mt-2 text-neutral-500">Sign in with GitHub to review pull requests you have access to.</p>
@@ -59,7 +59,7 @@ export function HomePage() {
   }
 
   return (
-    <Layout aside={<span className="text-sm text-neutral-500">{me.login}</span>}>
+    <Layout title="Pull requests" aside={<span className="text-sm text-neutral-500">{me.login}</span>}>
       <PullList installUrl={installUrl} />
     </Layout>
   )

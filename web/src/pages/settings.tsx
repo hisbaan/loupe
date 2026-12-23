@@ -62,7 +62,7 @@ export function SettingsPage() {
   const state = useVault()
 
   return (
-    <Layout>
+    <Layout title="Settings">
       <div className="mx-auto flex max-w-2xl flex-col gap-6">
         <h1 className="text-2xl font-semibold">Settings</h1>
         <p className="-mt-4 text-sm text-neutral-500">

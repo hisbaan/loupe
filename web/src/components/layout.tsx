@@ -1,16 +1,21 @@
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import { Link } from "@/components/link"
 import { useVault, vault } from "@/lib/vault/store"
 
 type LayoutProps = {
+  title: string
   children: ReactNode
   aside?: ReactNode
   wide?: boolean
 }
 
-export function Layout({ children, aside, wide = false }: LayoutProps) {
+export function Layout({ title, children, aside, wide = false }: LayoutProps) {
   const state = useVault()
   const signedIn = state.status !== "loading" && state.status !== "signed_out"
+
+  useEffect(() => {
+    document.title = `${title} · Loupe`
+  }, [title])
 
   return (
     <div className="min-h-screen">

@@ -9,7 +9,7 @@ const TOKEN_KEY = "loupe.setup_token"
 
 function Page({ children }: { children: React.ReactNode }) {
   return (
-    <Layout>
+    <Layout title="Setup">
       <div className="mx-auto mt-16 flex max-w-xl flex-col gap-4">{children}</div>
     </Layout>
   )

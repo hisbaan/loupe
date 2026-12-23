@@ -43,11 +43,12 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
     }
   }, [load])
 
-  if (!result) return <Layout>Loading…</Layout>
+  const fallbackTitle = `#${number} · ${owner}/${repo}`
+  if (!result) return <Layout title={fallbackTitle}>Loading…</Layout>
   if (!result.ok) {
     if (result.status === 404) {
       return (
-        <Layout>
+        <Layout title={fallbackTitle}>
           <p>Pull request not found, or you don't have access to it.</p>
           <p className="mt-2 text-sm text-neutral-500">
             For a private repository, Loupe's GitHub App also has to be installed on the account or organization that
@@ -65,7 +66,7 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
         </Layout>
       )
     }
-    return <Layout>{result.status === 401 ? "Sign in to view this pull request." : result.error}</Layout>
+    return <Layout title={fallbackTitle}>{result.status === 401 ? "Sign in to view this pull request." : result.error}</Layout>
   }
 
   const { pull, files, truncated } = result.data
@@ -117,7 +118,7 @@ export function PullPage({ owner, repo, number }: PullPageProps) {
   )
 
   return (
-    <Layout wide>
+    <Layout title={`#${pull.number} ${pull.title} · ${owner}/${repo}`} wide>
       <div className="mb-6">
         {/* On a phone the actions go below the title so it gets the whole width; right-aligned so the review
             panel, which opens from the button's right edge, stays on screen. */}

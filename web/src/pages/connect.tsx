@@ -60,7 +60,7 @@ export function ConnectPage() {
 
   if (!handoff) {
     return (
-      <Layout>
+      <Layout title="Connect ChatGPT">
         <div className="mx-auto mt-24 max-w-md text-center">
           <h1 className="text-2xl font-semibold">Nothing to connect</h1>
           <p className="mt-2 text-neutral-500">
@@ -73,7 +73,7 @@ export function ConnectPage() {
   }
 
   return (
-    <Layout>
+    <Layout title="Connect ChatGPT">
       <div className="mx-auto mt-24 max-w-md">
         {save.kind === "saved" ? (
           <div className="text-center">
